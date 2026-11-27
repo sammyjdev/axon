@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 import typer
 
+from axon import identity as capture_identity
 from axon.config.runtime import load_runtime_config, work_projects
 from axon.context.registry import VALID_CONTEXTS
 from axon.identity import (
@@ -247,9 +248,9 @@ def doctor(
     results = run_all_checks()
     typer.echo("\ncapture checks (dec-114):")
     typer.echo(human_format(results))
-    # Advisory: shown, but left out of the exit code below.
+    privacy = run_privacy_checks()
     typer.echo("\nprivacy gates:")
-    typer.echo(human_format(run_privacy_checks()))
+    typer.echo(human_format(privacy))
 
     # presence + liveness (merged from the former axon.__main__ doctor)
     from datetime import UTC, datetime, timedelta
@@ -302,7 +303,7 @@ def doctor(
 
     typer.echo("\n".join(presence_lines))
 
-    severity = max_severity(results)
+    severity = max_severity(results + privacy)
     if severity is CheckStatus.FAIL:
         raise typer.Exit(2)
     if severity is CheckStatus.WARN:
@@ -312,6 +313,40 @@ def doctor(
 def _usage_error(message: str) -> NoReturn:
     typer.echo(message, err=True)
     raise typer.Exit(2)
+
+
+def require_identity_or_exit() -> None:
+    """The CLI write commands call this before anything else."""
+    try:
+        capture_identity.require_identity()
+    except IdentityMissingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
+
+def _hook_refused(cwd: str | None = None) -> bool:
+    """True after reporting a refusal: a hook says it once and exits 0."""
+    try:
+        capture_identity.require_identity(where=cwd)
+    except IdentityMissingError as exc:
+        typer.echo(f"[axon] {exc}", err=True)
+        return True
+    return False
+
+
+def _skip_restricted(command: str, transcript_path: str, cwd: str) -> bool:
+    """True, after one line, when the transcript may not be captured."""
+    from axon.activity import importer
+
+    try:
+        restricted = importer.transcript_is_restricted(Path(transcript_path), cwd)
+    except Exception as exc:  # unproven is restricted
+        reason = " ".join(str(exc).split())
+        typer.echo(f"[axon] {command}: unreadable transcript, skipped ({reason})", err=True)
+        return True
+    if restricted:
+        typer.echo(f"[axon] {command}: restricted session, skipped", err=True)
+    return restricted
 
 
 def _gate_root(flag: str | None) -> str:
@@ -784,6 +819,7 @@ def session_note(
     text: Annotated[str, typer.Argument(help="Texto da nota")],
 ) -> None:
     """Adiciona uma nota livre à sessão atual."""
+    require_identity_or_exit()
     from axon.core.repo_identity import repo_identity
     from axon.store.session_store import SessionNote, SessionStore
 
@@ -847,6 +883,8 @@ async def _save_session_memory_with_spool(
         await store.save_session_memory(mem)
         if success_msg:
             typer.echo(success_msg)
+    except IdentityMissingError:
+        raise
     except Exception as exc:
         typer.echo(f"[axon] store save falhou ({exc}); gravando spool.", err=True)
         try:
@@ -885,6 +923,7 @@ def session_save(
     ] = None,
 ) -> None:
     """Salva a session memory como digest (chamado pelo Stop/SessionEnd hook do Claude Code)."""
+    require_identity_or_exit()
     from axon.core.repo_identity import is_git_repo, repo_identity
     from axon.memory.digest import digest_turns
     from axon.memory.transcript import parse_transcript_turns
@@ -906,6 +945,8 @@ def session_save(
         # harness. Reading only the env var is why this never fired.
         transcript_path = transcript or os.environ.get("CLAUDE_TRANSCRIPT_PATH")
         if transcript_path and os.path.exists(transcript_path):
+            if _skip_restricted("session-save", transcript_path, cwd):
+                return
             turns = parse_transcript_turns(transcript_path)
 
         if len(turns) < 2:
@@ -977,6 +1018,7 @@ def adr_add(
     ctx: Annotated[str | None, typer.Option("--ctx")] = None,
 ) -> None:
     """Adiciona um ADR. Abre editor se --title não informado."""
+    require_identity_or_exit()
     import datetime
 
     from axon.store.session_store import ADR, SessionStore
@@ -1017,6 +1059,7 @@ def adr_sync(
     ] = None,
 ) -> None:
     """Exporta ADRs do DB para arquivos Markdown no vault Obsidian."""
+    require_identity_or_exit()
     import datetime
     import json
 
@@ -1126,8 +1169,12 @@ def compact_hook() -> None:
 
     transcript_path = payload.get("transcript_path") or ""
     cwd = payload.get("cwd") or os.getcwd()
+    if _hook_refused(cwd):
+        return
     if not transcript_path or not os.path.exists(transcript_path):
         typer.echo(f"[axon] compact-hook: sem transcript ({transcript_path!r}).", err=True)
+        return
+    if _skip_restricted("compact-hook", transcript_path, cwd):
         return
     try:
         summary = last_compact_summary(transcript_path)
@@ -1169,6 +1216,8 @@ def session_hook() -> None:
 
     transcript_path = payload.get("transcript_path") or ""
     cwd = payload.get("cwd") or os.getcwd()
+    if _hook_refused(cwd):
+        return
     if not transcript_path or not os.path.exists(transcript_path):
         typer.echo(f"[axon] session-hook: sem transcript ({transcript_path!r}).", err=True)
         return
@@ -1342,6 +1391,7 @@ def hooks_status() -> None:
 @pending_app.command("drain")
 def pending_drain() -> None:
     """Drain .axon/pending/ into the SessionStore (dec-112)."""
+    require_identity_or_exit()
     from axon.store.pending import SpoolNotIgnoredError
     from axon.store.session_store import SessionStore
 
@@ -1376,6 +1426,7 @@ def seed_lessons(
     Idempotent: an unchanged entry is skipped, a changed entry is updated in
     place, and a new entry is inserted. Prints one status line per corpus entry.
     """
+    require_identity_or_exit()
     from axon.lessons.seed import seed_corpus
     from axon.mcp import server
 
@@ -1476,6 +1527,7 @@ def activity_run(
     prompt: Annotated[list[str], typer.Argument()] = None,
 ) -> None:
     """Run one explicit AGY invocation and store its captured activity."""
+    require_identity_or_exit()
     if harness != "agy":
         raise typer.BadParameter("Only --harness agy is supported")
     if not prompt:
@@ -1542,6 +1594,7 @@ def activity_import(
     Takes bare events or `activity export` envelopes. A session under the
     restricted tree is skipped whole; see `import_skip_reason`.
     """
+    require_identity_or_exit()
     if harness not in ("claude-code", "codex", "agy"):
         raise typer.BadParameter("harness must be claude-code, codex, or agy")
     if not path.is_file():
@@ -1692,6 +1745,8 @@ def activity_backfill(
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Count only, write nothing")] = False,
 ) -> None:
     """Import every transcript (subagents included); safe to run again."""
+    if not dry_run:
+        require_identity_or_exit()
     import asyncpg
 
     from axon.activity.importer import ImportResult, import_transcript
@@ -1773,6 +1828,7 @@ def activity_link_commits(
     all_sessions: Annotated[bool, typer.Option("--all", help="Every stored session")] = False,
 ) -> None:
     """Link the commits each stored session produced to that session (idempotent)."""
+    require_identity_or_exit()
     from axon.activity.commit_links import link_all_commits, link_commits
     from axon.activity.repository import PostgresActivityRepository
 

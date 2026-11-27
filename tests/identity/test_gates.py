@@ -116,5 +116,7 @@ def test_is_restricted_gate_cases(
 def test_is_restricted_never_raises(monkeypatch):
     monkeypatch.setenv("AXON_RESTRICTED_ROOT", "~no_such_user_f04/tree")
 
-    assert importer.is_restricted("/tmp/x" if os.name != "nt" else "C:/x") is False
+    anywhere = os.path.abspath("made-up")
+
+    assert importer.is_restricted(anywhere) is False
     assert importer.is_restricted("bad\x00path") is False

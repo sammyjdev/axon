@@ -25,6 +25,7 @@ from uuid import UUID
 
 import asyncpg
 
+from axon.identity import require_identity
 from axon.models.lesson import LessonRecord
 
 logger = logging.getLogger(__name__)
@@ -128,6 +129,7 @@ class LessonStore:
 
     async def insert(self, lesson: LessonRecord) -> UUID:
         """Store ``lesson`` and return its id."""
+        require_identity(record=False)
         con = await self._connect()
         try:
             await con.execute(
@@ -178,6 +180,7 @@ class LessonStore:
         ``id`` and ``created_at`` are not among the SET columns: an update
         corrects an existing entry, it does not mint a new one.
         """
+        require_identity(record=False)
         con = await self._connect()
         try:
             await con.execute(

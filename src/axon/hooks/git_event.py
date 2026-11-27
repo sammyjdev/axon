@@ -26,6 +26,7 @@ from axon.adr.signal import Signal, SignalKind, detect, detect_lesson
 from axon.core.decision import SUMMARY_MAX_LEN, Decision
 from axon.core.repo_identity import repo_identity
 from axon.hooks.file_bridge import update_context_file
+from axon.identity import IdentityMissingError, require_identity
 from axon.store.session_store import SessionStore
 
 logger = logging.getLogger(__name__)
@@ -216,12 +217,28 @@ _HANDLERS = {
 }
 
 
+def _refused() -> bool:
+    """True after reporting that this machine may not capture."""
+    try:
+        where: Path | None = _repo_root()
+    except Exception:  # not in a repository: the record takes the cwd
+        where = None
+    try:
+        require_identity(where=where)
+    except IdentityMissingError as exc:
+        print(f"[axon] {exc}", file=sys.stderr)
+        return True
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch a git event. Always returns 0 — a hook must never block git."""
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] not in _HANDLERS:
         return 0
     event = argv[0]
+    if _refused():
+        return 0
     try:
         asyncio.run(_HANDLERS[event]())
     except Exception as exc:  # top-level guard — never block git

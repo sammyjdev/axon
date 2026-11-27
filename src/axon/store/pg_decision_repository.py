@@ -15,6 +15,7 @@ from pathlib import Path
 import asyncpg
 
 from axon.core.decision import Decision
+from axon.identity import require_identity
 from axon.store.session_store import ADR
 
 #: Advisory lock key that serialises new-decision inserts ("axondec1").
@@ -109,6 +110,7 @@ class PostgresDecisionRepository:
             )
 
     async def save_decision(self, decision: Decision) -> None:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             await con.execute(
@@ -268,6 +270,7 @@ class PostgresDecisionRepository:
         first. Writers take a transaction-scoped advisory lock instead; an id
         already taken by then is swapped for the next free one, never overwritten.
         """
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con, con.transaction():
             await con.execute("SELECT pg_advisory_xact_lock($1)", _DECISION_ID_LOCK)
@@ -282,6 +285,7 @@ class PostgresDecisionRepository:
         return decision
 
     async def save_adr_inner(self, adr: ADR) -> int:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             new_id = await con.fetchval(

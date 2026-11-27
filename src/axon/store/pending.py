@@ -170,44 +170,65 @@ def spool_refusals_path(data_root: Path | None = None) -> Path:
     return data_root / "spool-refusals.json"
 
 
+SPOOL_CODE = "spool_not_ignored"
+
+
 def read_spool_refusals(record: Path) -> dict | None:
-    """The refusal record, None without one; OSError or ValueError if unreadable."""
+    """The refusal record, None without one; OSError or ValueError if unreadable.
+
+    A record written before the capture codes (F0.2) counts as all
+    ``spool_not_ignored``.
+    """
     if not record.exists():
         return None
     entry = json.loads(record.read_text(encoding="utf-8"))
     if not (
         isinstance(entry, dict)
-        and isinstance(entry.get("count"), int)
+        and type(entry.get("count")) is int
         and {"last_at", "last_dir", "last_reason"} <= entry.keys()
     ):
         raise ValueError("not a refusal record")
+    entry.setdefault("count_by_code", {SPOOL_CODE: entry["count"]})
+    entry.setdefault("last_code", SPOOL_CODE)
+    by_code = entry["count_by_code"]
+    if not (isinstance(by_code, dict) and all(type(n) is int for n in by_code.values())):
+        raise ValueError("count_by_code is not an object of counts")
     return entry
 
 
-def record_spool_refusal(directory: Path, reason: str) -> None:
-    """Count one refused spool write. Paths and error text only, never payload."""
+def record_spool_refusal(directory: str | Path, reason: str, *, code: str = SPOOL_CODE) -> None:
+    """Count one refusal. Paths, codes and error text only, never payload.
+
+    ``directory`` is the refused spool dir, or for a capture code the directory
+    the capture came from. No lock: two simultaneous refusals can lose one
+    increment. A capture refusal prints nothing here, whatever goes wrong.
+    """
     tmp: Path | None = None
     try:
         record = spool_refusals_path()
         previous = None
         with contextlib.suppress(OSError, ValueError):  # unreadable: start over
             previous = read_spool_refusals(record)
-        count = previous["count"] if previous else 0
+        by_code = dict(previous["count_by_code"]) if previous else {}
+        by_code[code] = by_code.get(code, 0) + 1
         entry = {
-            "count": count + 1,
+            "count": (previous["count"] if previous else 0) + 1,
             "last_at": datetime.now(UTC).isoformat(),
-            "last_dir": os.path.abspath(directory),
+            "last_dir": os.path.abspath(directory) if code == SPOOL_CODE else str(directory),
             "last_reason": reason[:500],
+            "last_code": code,
+            "count_by_code": by_code,
         }
         record.parent.mkdir(parents=True, exist_ok=True)
-        tmp = record.with_name(f"spool-refusals.{uuid.uuid4().hex[:8]}.tmp")
+        tmp = record.with_name(f"{record.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
         tmp.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, record)
     except Exception as exc:  # best effort: the refusal itself must still be raised
         if tmp is not None:
             with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)
-        print(f"[axon] could not record spool refusal: {exc}", file=sys.stderr)
+        if code == SPOOL_CODE:
+            print(f"[axon] could not record spool refusal: {exc}", file=sys.stderr)
 
 
 def _refusal(directory: Path, reason: str, write_error: str = "") -> SpoolNotIgnoredError:
