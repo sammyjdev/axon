@@ -48,9 +48,11 @@ embedding provider (dec-138). The optional vault hook is the only LLM call left.
      -- ~/.local/bin/axon serve
    ```
 
-4. Onboard each repo where decisions should be captured, and check:
+4. Declare the machine, then onboard each repo where decisions should be
+   captured, and check. AXON captures nothing until this has run once on the machine.
 
    ```bash
+   axon bootstrap --identity --restricted-root <dir or none> --work-projects <names or none>
    axon init /path/to/repo
    axon health
    ```

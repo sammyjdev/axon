@@ -40,6 +40,12 @@ pip install -e .
 
 `axon doctor` reports the whole stack.
 
+Declare the machine. AXON captures nothing until this has run once on the machine.
+
+```bash
+axon bootstrap --identity --restricted-root <dir or none> --work-projects <names or none>
+```
+
 Initialize AXON in a repo (installs its git hooks):
 
 ```bash
