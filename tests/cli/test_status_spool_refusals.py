@@ -23,7 +23,7 @@ class _StoreDown:
         return None
 
 
-def test_status_first_line_reports_refusals(monkeypatch):
+def test_status_second_line_reports_refusals(monkeypatch):
     """Criterion 18."""
     record = load_runtime_config().data_root / "spool-refusals.json"
     record.parent.mkdir(parents=True, exist_ok=True)
@@ -43,8 +43,9 @@ def test_status_first_line_reports_refusals(monkeypatch):
     result = runner.invoke(app, ["status", "--repo", "axon"])
 
     assert isinstance(result.exception, ConnectionRefusedError), "setup: the store is down"
-    assert result.output.splitlines()[0] == (
-        "spool refusals: 2 (last 2026-11-26T12:00:00+00:00: git not found)"
+    assert result.output.splitlines()[1] == (
+        "capture refusals: 2 (spool_not_ignored 2; last 2026-11-26T12:00:00+00:00 "
+        "spool_not_ignored: git not found)"
     )
 
 
@@ -53,4 +54,4 @@ def test_status_reports_zero_without_record(monkeypatch):
 
     result = runner.invoke(app, ["status", "--repo", "axon"])
 
-    assert result.output.splitlines()[0] == "spool refusals: 0"
+    assert result.output.splitlines()[1] == "capture refusals: 0"

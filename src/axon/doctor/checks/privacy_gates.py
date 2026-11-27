@@ -1,46 +1,50 @@
-"""Warn when a privacy gate is open because its variable is unset.
+"""Fail while a privacy gate is not configured.
 
-Both gates fail open: without AXON_RESTRICTED_ROOT the importer guards a
-placeholder tree, so sessions from the real restricted tree are imported;
-without AXON_WORK_PROJECTS no project needs ctx="work". The checks only warn.
+Each gate comes from its variable, else from the identity file. Capture refuses
+without a restricted_root; without work_projects, ADRs need ctx="work".
 """
 
 from __future__ import annotations
 
-import os
-
-from axon.config.runtime import work_projects
 from axon.doctor import CheckResult, CheckStatus
+from axon.identity import displayed_identity_path, resolve_gates
 
 
 def check_restricted_root() -> CheckResult:
-    if (os.environ.get("AXON_RESTRICTED_ROOT") or "").strip():
+    gates = resolve_gates()
+    if gates.restricted_configured:
+        value = gates.restricted_root
         return CheckResult(
             name="privacy.restricted_root",
             status=CheckStatus.OK,
-            detail="AXON_RESTRICTED_ROOT is set",
+            detail="restricted_root: none (declared)"
+            if value == "none"
+            else f"restricted_root: {value}",
         )
     return CheckResult(
         name="privacy.restricted_root",
-        status=CheckStatus.WARN,
-        detail="AXON_RESTRICTED_ROOT is unset: sessions from the restricted tree are imported",
-        suggestion="set AXON_RESTRICTED_ROOT for the hook and MCP processes (see .env.example)",
+        status=CheckStatus.FAIL,
+        detail=(
+            "restricted_root not configured: set AXON_RESTRICTED_ROOT to an existing "
+            f'directory, or declare it in {displayed_identity_path()} (a path or "none")'
+        ),
     )
 
 
 def check_work_projects() -> CheckResult:
-    if work_projects():
+    # configured, not non-empty: a declared [] is a valid answer
+    names = resolve_gates().work_projects
+    if names is not None:
         return CheckResult(
             name="privacy.work_projects",
             status=CheckStatus.OK,
-            detail="AXON_WORK_PROJECTS is set",
+            detail=f"work_projects: {len(names)} project(s)",
         )
     return CheckResult(
         name="privacy.work_projects",
-        status=CheckStatus.WARN,
+        status=CheckStatus.FAIL,
         detail=(
-            "AXON_WORK_PROJECTS is unset: work ADRs are served without ctx='work' "
-            "and `adr sync` files them under personal/ unless an old manifest lists them"
+            "work_projects not configured: set AXON_WORK_PROJECTS, or declare it in "
+            f"{displayed_identity_path()} (a list, [] for none)"
         ),
-        suggestion="set AXON_WORK_PROJECTS for the hook and MCP processes (see .env.example)",
     )

@@ -15,7 +15,11 @@ from pathlib import Path
 
 from axon.config.data_root import data_root
 from axon.doctor import CheckResult, CheckStatus
-from axon.store.pending import read_spool_refusals, spool_refusals_path
+from axon.store.pending import (
+    SPOOL_CODE,
+    read_spool_refusals,
+    spool_refusals_path,
+)
 
 _BACKLOG_WARN_COUNT = 50
 _BACKLOG_FAIL_COUNT = 500
@@ -106,7 +110,8 @@ def check_quarantine_size(*, data_root: Path | None = None) -> CheckResult:
 
 
 def check_spool_refusals(*, data_root: Path | None = None) -> CheckResult:
-    """Warn when a payload was dropped because the spool was not provably ignored.
+    """Warn when capture was refused, or a payload dropped because the spool was
+    not provably ignored.
 
     Without an override the record is read from the engine data root, not from
     the repo's ``.axon``.
@@ -118,22 +123,31 @@ def check_spool_refusals(*, data_root: Path | None = None) -> CheckResult:
         return CheckResult(
             name="capture.spool_refusals",
             status=CheckStatus.WARN,
-            detail=f"unreadable refusal record: {type(exc).__name__}",
+            detail=(
+                f"refusal record unreadable ({type(exc).__name__}); "
+                "it is rewritten on the next refusal"
+            ),
             suggestion=f"Inspect, then delete {record}",
         )
-    if entry is None:
+    if entry is None or not entry["count"]:
         return CheckResult(
             name="capture.spool_refusals",
             status=CheckStatus.OK,
-            detail="no spool refusals",
+            detail="no capture refusals",
+        )
+    codes = ", ".join(f"{code} {n}" for code, n in sorted(entry["count_by_code"].items()))
+    last = f"last {entry['last_at']} {entry['last_code']}: {entry['last_reason']}"
+    if entry["last_code"] == SPOOL_CODE:
+        suggestion = f"Fix the git ignore rule for the spool, then delete {record}"
+    else:
+        suggestion = (
+            f"Run: axon bootstrap --identity (or fix the gate it names), then delete {record}"
         )
     return CheckResult(
         name="capture.spool_refusals",
         status=CheckStatus.WARN,
-        detail=(
-            f"{entry['count']} spool refusal(s); last {entry['last_at']}: {entry['last_reason']}"
-        ),
-        suggestion=f"Fix the git ignore rule for the spool, then delete {record}",
+        detail=f"{entry['count']} capture refusal(s) ({codes}); {last}",
+        suggestion=suggestion,
     )
 
 
