@@ -6,8 +6,9 @@ import os
 import shutil
 import sys
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 if TYPE_CHECKING:
     from axon.store.session_store import SessionMemory
@@ -16,6 +17,15 @@ import typer
 
 from axon.config.runtime import load_runtime_config, work_projects
 from axon.context.registry import VALID_CONTEXTS
+from axon.identity import (
+    IdentityMissingError,
+    format_identity,
+    identity_path,
+    parse_names,
+    read_identity,
+    restricted_root_is_configured,
+    write_identity,
+)
 
 app = typer.Typer(
     name="axon",
@@ -299,19 +309,141 @@ def doctor(
         raise typer.Exit(1)
 
 
+def _usage_error(message: str) -> NoReturn:
+    typer.echo(message, err=True)
+    raise typer.Exit(2)
+
+
+def _gate_root(flag: str | None) -> str:
+    """The restricted_root to declare: the flag, else AXON_RESTRICTED_ROOT."""
+    value = flag
+    if value is None:
+        value = os.environ.get("AXON_RESTRICTED_ROOT", "").strip()
+        if not value:
+            _usage_error(
+                "--restricted-root is required (AXON_RESTRICTED_ROOT is unset): "
+                'give a directory or "none"'
+            )
+    if not restricted_root_is_configured(value):
+        source = "--restricted-root" if flag is not None else "AXON_RESTRICTED_ROOT"
+        _usage_error(
+            f"{source} ({value}) is not an existing absolute directory: "
+            "pass --restricted-root <dir> or none"
+        )
+    return value if value == "none" else str(Path(value).expanduser())
+
+
+def _gate_names(flag: str | None) -> list[str]:
+    """The work_projects to declare: the flag, else AXON_WORK_PROJECTS."""
+    if flag is not None:
+        names = parse_names(flag)
+        if names is None:
+            _usage_error("--work-projects needs at least one name, or none")
+        return names
+    names = parse_names(os.environ.get("AXON_WORK_PROJECTS", ""))
+    if names is None:
+        _usage_error(
+            "--work-projects is required (AXON_WORK_PROJECTS is unset): "
+            'give a comma-separated list or "none"'
+        )
+    return names
+
+
+def _declare_identity(root_flag: str | None, names_flag: str | None, replace: bool) -> None:
+    """Write the identity file, and nothing else: no store, no database."""
+    try:
+        path = identity_path()
+    except IdentityMissingError as exc:
+        _usage_error(exc.detail)
+    root = _gate_root(root_flag)
+    names = _gate_names(names_flag)
+    declared_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        text = format_identity(root, names, declared_at)
+    except ValueError as exc:
+        _usage_error(str(exc))
+
+    try:
+        current = read_identity(path)
+    except IdentityMissingError as exc:
+        if exc.code != "identity_missing" and not replace:
+            typer.echo(
+                f"identity file at {path} is invalid ({exc.detail}); rerun with --replace",
+                err=True,
+            )
+            raise typer.Exit(1) from None
+    else:
+        declared_root = current.restricted_root
+        if declared_root != "none":
+            declared_root = str(Path(declared_root).expanduser())
+        if declared_root == root and list(current.work_projects) == names:
+            typer.echo(f"identity already declared at {path}; unchanged")
+            return
+        if not replace:
+            typer.echo(
+                "identity file exists with different values; rerun with --replace to overwrite",
+                err=True,
+            )
+            raise typer.Exit(1)
+
+    try:
+        write_identity(path, text)
+    except OSError as exc:
+        typer.echo(f"cannot write {path}: {exc}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"identity declared: store default at {path}")
+
+
 @app.command()
 def init(
-    engine: Annotated[str, typer.Option("--engine", help="Diretório do engine AXON")],
-    vault: Annotated[str, typer.Option("--vault", help="Diretório do vault externo")],
-    mode: Annotated[str, typer.Option("--mode", help="Modo operacional")] = "full-local",
+    engine: Annotated[
+        str | None, typer.Option("--engine", help="Diretório do engine AXON")
+    ] = None,
+    vault: Annotated[
+        str | None, typer.Option("--vault", help="Diretório do vault externo")
+    ] = None,
+    mode: Annotated[str | None, typer.Option("--mode", help="Modo operacional")] = None,
     force: Annotated[
         bool, typer.Option("--force", help="Sobrescreve .env.local existente")
     ] = False,
+    identity: Annotated[
+        bool,
+        typer.Option("--identity", help="Declare this machine: capture is closed until then"),
+    ] = False,
+    restricted_root: Annotated[
+        str | None,
+        typer.Option("--restricted-root", help='With --identity: a directory, or "none"'),
+    ] = None,
+    work_projects_flag: Annotated[
+        str | None,
+        typer.Option("--work-projects", help='With --identity: names, or "none"'),
+    ] = None,
+    replace: Annotated[
+        bool, typer.Option("--replace", help="With --identity: overwrite a different file")
+    ] = False,
 ) -> None:
-    """Gera scaffold inicial de `.env.local` para uma instalação nova."""
+    """Gera scaffold inicial de `.env.local`, ou declara a identidade (--identity)."""
+    if identity:
+        if engine is not None or vault is not None or mode is not None or force:
+            _usage_error("use --identity alone")
+        _declare_identity(restricted_root, work_projects_flag, replace)
+        return
+    for flag, given in (
+        ("--restricted-root", restricted_root is not None),
+        ("--work-projects", work_projects_flag is not None),
+        ("--replace", replace),
+    ):
+        if given:
+            _usage_error(f"{flag} needs --identity")
+    # optional in the signature only so that --identity can stand alone
+    if engine is None:
+        _usage_error("Missing option '--engine'.")
+    if vault is None:
+        _usage_error("Missing option '--vault'.")
+
     from axon.config.platform import _to_dotenv, detect_platform
 
-    normalized_mode = mode.strip().lower()
+    normalized_mode = (mode or "full-local").strip().lower()
     if normalized_mode not in _RUNTIME_MODES:
         supported = ", ".join(_RUNTIME_MODES)
         raise typer.BadParameter(f"mode deve ser um de: {supported}")

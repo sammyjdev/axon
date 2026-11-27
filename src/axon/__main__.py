@@ -20,6 +20,8 @@ from pathlib import Path
 
 import typer
 
+from axon.identity import IdentityMissingError, load_identity
+
 
 def _is_loopback(host: str) -> bool:
     if host == "localhost":
@@ -137,6 +139,10 @@ def init(
         raise typer.Exit(1) from exc
     ensure_axon_gitignored(repo_path)
     typer.echo(f"hooks installed: {', '.join(installed) or 'none'}")
+    try:
+        load_identity()
+    except IdentityMissingError:
+        typer.echo("note: no identity declared; capture refuses until: axon bootstrap --identity")
 
 
 @app.command()
