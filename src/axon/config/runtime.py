@@ -567,7 +567,8 @@ def is_corporate_context(ctx: str | None) -> bool:
 
 
 def work_projects() -> set[str]:
-    """Projects in AXON_WORK_PROJECTS (comma-separated), lowercased. Their names
-    stay out of this public repo."""
-    names = os.environ.get("AXON_WORK_PROJECTS", "").split(",")
-    return {name.strip().lower() for name in names if name.strip()}
+    """The work projects, lowercased: AXON_WORK_PROJECTS, else the identity file.
+    Their names stay out of this public repo."""
+    from axon.identity import resolve_gates
+
+    return set(resolve_gates().work_projects or ())

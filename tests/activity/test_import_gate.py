@@ -74,3 +74,26 @@ def test_without_the_gate_set_a_session_of_unknown_workspace_is_imported(
 ):
     monkeypatch.delenv("AXON_RESTRICTED_ROOT", raising=False)
     assert _reason(tmp_path) is None
+
+
+def _declare_root(identity: Path, value: str) -> None:
+    identity.write_text(
+        identity.read_text(encoding="utf-8").replace('"none"', f"'{value}'"),
+        encoding="utf-8",
+    )
+
+
+def test_unknown_workspace_skipped_with_file_gate(_identity_declared, monkeypatch, tmp_path):
+    monkeypatch.setattr(importer, "RESTRICTED_ROOT", None)
+    (tmp_path / "employer").mkdir()
+    _declare_root(_identity_declared, (tmp_path / "employer").as_posix())
+
+    assert _reason(tmp_path, workspaces=[None]) == "unknown workspace"
+
+
+def test_declared_none_imports(monkeypatch, tmp_path):
+    monkeypatch.setattr(importer, "RESTRICTED_ROOT", None)
+
+    assert _reason(tmp_path, workspaces=[None]) is None
+    assert _reason(tmp_path, workspaces=[str(tmp_path / "anywhere")]) is None
+    assert _reason(tmp_path, declared=str(tmp_path / "anywhere")) is None
