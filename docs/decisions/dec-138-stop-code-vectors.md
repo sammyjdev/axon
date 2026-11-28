@@ -65,6 +65,8 @@ Measured on 2026-10-15 (`.specs/features/memory-direction/analysis.md`):
    Portuguese queries found 3 of 5 in the top 5 (pgvector 5 of 5): lesson
    queries should be written in English.
 
+Note added after the decision: the figures in item 4 are kept as measured on 2026-10-15. The original set (the 41 lessons, the 41 trigger queries, the 20 English task queries and the 5 Portuguese queries) and lesson_search_compare.py were not preserved, so they cannot be reproduced. The English trigger and task full-text figures will be re-measured on a rebuilt set in F1.1 (embedded storage, #217); pgvector was retired in dec-138 and the Portuguese queries wait for F1.4.
+
 ## Consequences
 
 - The only LLM call left is the vault hook (`vault/til_promoter`), so `litellm`
