@@ -52,13 +52,14 @@ def transcript(path: Path, cwd: Path | None = None, *, compact: bool = False) ->
                 {
                     "type": row["type"],
                     "sessionId": "s-1",
+                    "uuid": f"s-1-{index}",
                     "message": {"role": row["role"], "content": row["text"]},
                     **({"isCompactSummary": True} if row.get("isCompactSummary") else {}),
                     **extra,
                 }
             )
             + "\n"
-            for row in rows
+            for index, row in enumerate(rows)
         ),
         encoding="utf-8",
     )
