@@ -212,8 +212,12 @@ def test_outside_tree_is_captured(event, tree, monkeypatch, capsys):
     assert not skips_path().exists()
 
 
-def _run_git_from(event: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str):
-    """A real `git commit` or `git merge` run from `mono/<folder>`; T is `mono/client`."""
+_NEEDS_SH = pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+_MESSAGE = ("-m", "arch: a made-up choice", "-m", "Lesson: a made-up lesson")
+
+
+def _mono(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Tree, Path]:
+    """The repository `O/mono` holding T = `mono/client`; hooks not installed yet."""
     tree = make_tree(tmp_path, monkeypatch)
     repo = init_repo(tree.O / "mono")
     monkeypatch.setenv("AXON_RESTRICTED_ROOT", str(repo / "client"))
@@ -221,41 +225,202 @@ def _run_git_from(event: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, f
     monkeypatch.setenv("AXON_PG_URL", "postgresql://x:x@127.0.0.1:1/none")
     (repo / "client" / "x").mkdir(parents=True)
     (repo / "other").mkdir()
-    message = ["-m", "arch: a made-up choice", "-m", "Lesson: a made-up lesson"]
-    if event == "commit":
-        command = ["git", "commit", "-q", "--allow-empty", *message]
-    else:
-        git(repo, "checkout", "-q", "-b", "side")
-        git(repo, "commit", "-q", "--allow-empty", *message)
-        git(repo, "checkout", "-q", "main")
-        command = ["git", "merge", "-q", "--ff-only", "side"]
-    install_hooks(repo)
+    return tree, repo
 
+
+def _run(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """git as a person runs it, its hooks' stderr kept."""
     # S603: argv list, no shell; every argument comes from this test
     # https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true/
     done = subprocess.run(  # noqa: S603
-        command, cwd=repo / folder, capture_output=True, text=True, timeout=60
+        ["git", *args], cwd=cwd, capture_output=True, text=True, timeout=60  # noqa: S607
     )
     assert done.returncode == 0, done.stderr
-    return repo, done
+    return done
 
 
-@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def _change(repo: Path, name: str) -> None:
+    (repo / name).write_text(f"{name}\n", encoding="utf-8")
+    git(repo, "add", name)
+
+
+def _assert_one_skip(
+    done: subprocess.CompletedProcess[str], event: str, *folders: Path, count: int = 1
+) -> None:
+    assert done.stderr.splitlines().count(_SKIPPED.strip()) == 1, done.stderr
+    assert skip_counts() == {event: {"skipped": count}}
+    assert lesson_drafts() == []
+    for folder in folders:
+        assert not (folder / ".axon" / "context.md").exists()
+
+
+@_NEEDS_SH
 @pytest.mark.parametrize("event", ["commit", "post-merge"])
 def test_commit_from_restricted_subfolder_is_skipped(event, tmp_path, monkeypatch):
-    repo, done = _run_git_from(event, tmp_path, monkeypatch, "client/x")
+    _, repo = _mono(tmp_path, monkeypatch)
+    if event == "commit":
+        command = ("commit", "-q", "--allow-empty", *_MESSAGE)
+    else:
+        git(repo, "checkout", "-q", "-b", "side")
+        git(repo, "commit", "-q", "--allow-empty", *_MESSAGE)
+        git(repo, "checkout", "-q", "main")
+        command = ("merge", "-q", "--ff-only", "side")
+    install_hooks(repo)
 
-    assert done.stderr.splitlines().count(_SKIPPED.strip()) == 1, done.stderr
-    assert skip_counts() == {f"git_{event.replace('-', '_')}": {"skipped": 1}}
+    done = _run(repo / "client" / "x", *command)
+
+    _assert_one_skip(done, f"git_{event.replace('-', '_')}", repo)
+
+
+def _clone(repo: Path, path: Path) -> Path:
+    git(repo.parent, "clone", "-q", str(repo), str(path))
+    git(path, "config", "user.name", "t")
+    git(path, "config", "user.email", "t@example.invalid")
+    git(path, "config", "commit.gpgsign", "false")
+    return path
+
+
+@_NEEDS_SH
+@pytest.mark.parametrize(
+    "case",
+    ["pull", "pull-rebase", "bang-alias", "commit-root", "commit-other",
+     "worktree-elsewhere", "tree-in-worktree", "git-dir-from-elsewhere"],
+)
+def test_repository_holding_tree_is_skipped(case, tmp_path, monkeypatch):
+    tree, repo = _mono(tmp_path, monkeypatch)
+    inside = repo / "client" / "x"
+    event, folders = "git_commit", [repo]
+    commit = ("commit", "-q", "--allow-empty", *_MESSAGE)
+
+    if case == "pull":
+        clone = _clone(repo, tree.O / "clone")
+        git(clone, *commit)
+        install_hooks(repo)
+        done = _run(inside, "pull", "-q", "--ff-only", str(clone), "main")
+        event = "git_post_merge"
+    elif case == "pull-rebase":
+        clone = _clone(repo, tree.O / "clone")
+        _change(clone, "upstream.txt")
+        git(clone, "commit", "-q", "-m", "chore: upstream")
+        _change(repo, "local.txt")
+        git(repo, "commit", "-q", *_MESSAGE)
+        install_hooks(repo)
+        done = _run(inside, "pull", "-q", "--rebase", str(clone), "main")
+    elif case == "bang-alias":
+        git(repo, "config", "alias.ci", "!git commit")
+        install_hooks(repo)
+        done = _run(inside, "ci", "-q", "--allow-empty", *_MESSAGE)
+    elif case in ("commit-root", "commit-other"):
+        install_hooks(repo)
+        done = _run(repo if case == "commit-root" else repo / "other", *commit)
+    elif case == "worktree-elsewhere":
+        wt = worktree(repo, tree.O / "wt")
+        install_hooks(repo)
+        done = _run(wt, *commit)
+        folders.append(wt)
+    elif case == "tree-in-worktree":
+        repo = init_repo(tree.O / "mono2")
+        wt = worktree(repo, tree.O / "wt2")
+        (wt / "client").mkdir()
+        monkeypatch.setenv("AXON_RESTRICTED_ROOT", str(wt / "client"))
+        install_hooks(repo)
+        done = _run(repo, *commit)
+        folders = [repo, wt]
+    else:
+        elsewhere = tree.O / "elsewhere"
+        elsewhere.mkdir()
+        install_hooks(repo)
+        done = _run(elsewhere, f"--git-dir={repo / '.git'}", "--work-tree=.", *commit)
+        folders.append(elsewhere)
+
+    _assert_one_skip(done, event, *folders)
+
+
+@_NEEDS_SH
+def test_later_rebase_of_skipped_commit_is_skipped(tmp_path, monkeypatch):
+    _, repo = _mono(tmp_path, monkeypatch)
+    install_hooks(repo)
+    _change(repo, "local.txt")
+    first = _run(repo / "client" / "x", "commit", "-q", *_MESSAGE)
+    _assert_one_skip(first, "git_commit", repo)
+
+    done = _run(repo, "rebase", "-q", "--force-rebase", "HEAD~1")
+
+    _assert_one_skip(done, "git_commit", repo, count=2)
+
+
+@_NEEDS_SH
+@pytest.mark.parametrize("case", ["listing-fails", "separate-unset", "separate-set"])
+def test_unproven_worktrees_are_skipped(case, tmp_path, monkeypatch, capsys):
+    tree, repo = _mono(tmp_path, monkeypatch)
+    if case != "separate-set":
+        monkeypatch.setenv("AXON_RESTRICTED_ROOT", str(tree.T))
+
+    if case == "listing-fails":
+        signal_commit(repo)
+        real = subprocess.run
+
+        def listing_fails(argv: Any, *args: Any, **kwargs: Any) -> Any:
+            if "worktree" in argv and "list" in argv:
+                return subprocess.CompletedProcess(argv, 128, "", "fatal: made up")
+            return real(argv, *args, **kwargs)
+
+        monkeypatch.setattr(subprocess, "run", listing_fails)
+        monkeypatch.chdir(repo)
+        assert git_event.main(["commit"]) == 0
+        err = capsys.readouterr().err
+    else:
+        install_hooks(repo)
+        # the hooks move with the git directory; `repo/.git` becomes a link to it
+        git(repo, "init", "-q", f"--separate-git-dir={tree.O / 'sep.git'}")
+        if case == "separate-set":
+            git(repo, "config", "core.worktree", str(repo))
+        wt = worktree(repo, tree.O / "wt")
+        err = _run(wt, "commit", "-q", "--allow-empty", *_MESSAGE).stderr
+
+    lines = [line for line in err.splitlines() if line.startswith("[axon]")]
+    assert len(lines) == 1, err
+    if case == "separate-set":
+        assert lines == [_SKIPPED.strip()]
+        assert skip_counts() == {"git_commit": {"skipped": 1}}
+    else:
+        assert lines[0].startswith(_UNCLEAR), err
+        assert skip_counts() == {"git_commit": {"unclear": 1}}
     assert lesson_drafts() == []
     assert not (repo / ".axon" / "context.md").exists()
 
 
-@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
-@pytest.mark.parametrize("folder", [".", "other"])
-def test_commit_outside_restricted_subfolder_is_captured(folder, tmp_path, monkeypatch):
-    _, done = _run_git_from("commit", tmp_path, monkeypatch, folder)
+@_NEEDS_SH
+def test_other_repository_is_captured(tmp_path, monkeypatch):
+    tree, repo = _mono(tmp_path, monkeypatch)
+    solo = init_repo(tree.O / "solo")
+    install_hooks(solo)
+    install_hooks(repo)
+    _change(solo, "solo.txt")
+
+    done = _run(solo, "commit", "-q", *_MESSAGE)
 
     assert "restricted tree" not in done.stderr
     assert skip_counts() == {}
     assert len(lesson_drafts()) == 1
+
+    # with no restricted root, the repository that held T is captured, and not asked
+    monkeypatch.setenv("AXON_RESTRICTED_ROOT", "none")
+    _change(repo, "mono.txt")
+    done = _run(repo, "commit", "-q", *_MESSAGE)
+    assert "restricted tree" not in done.stderr
+    assert len(lesson_drafts()) == 2
+
+    asked: list[list[str]] = []
+    real = subprocess.run
+
+    def record(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        asked.append(list(argv))
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    monkeypatch.chdir(repo)
+    assert git_event.main(["commit"]) == 0
+    assert asked, "setup: the hook asks git for the commit"
+    assert not [argv for argv in asked if "worktree" in argv]
+    assert skip_counts() == {}
