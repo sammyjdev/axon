@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,9 +11,10 @@ from typing import Any
 
 import pytest
 
+from axon.identity import Containment
 from axon.mcp import server
 from axon.observability.trace_store import TraceStore
-from axon.observability.traced_tool import traced_tool
+from axon.observability.traced_tool import mcp_write_verdict, traced_tool
 from axon.policy.core import PolicyDenied, PolicyRegistry
 from tests._restricted_tree import (
     READ_TOOLS,
@@ -201,3 +203,16 @@ async def test_every_write_tool_passes_the_verdict(risk, tree, tmp_path, monkeyp
 
     assert order == ["verdict", "invoke", ("policy", verdict("IN")), "policy", "error"]
     assert json.loads(skips_path().read_text(encoding="utf-8"))["last_outcome"] == "denied"
+
+
+def test_gate_and_tool_share_the_repo_reading(tree, monkeypatch):
+    set_session_root(monkeypatch, tree.O)
+    assert [server._repo_place(v) for v in (None, "", "  ", " client-x ")] == [None] * 4
+    assert server._repo_place(" ../x ") == "../x"
+    assert server._repo_place(tree.O) == tree.O
+
+    monkeypatch.setattr(server, "_repo_place", lambda repo: str(tree.T))
+
+    bound = inspect.signature(lambda repo: None).bind("client-x")
+    assert mcp_write_verdict(bound) is Containment.IN
+    assert server._resolve_repo("client-x") == tree.T.name

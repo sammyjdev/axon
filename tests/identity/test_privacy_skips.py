@@ -132,6 +132,10 @@ _CORRUPT = {
     "not UTF-8": b"\xff\xfe",
     "unknown event": b'{"version": 1, "counts": {"/secret/path": {"skipped": 1}}, '
     b'"last_at": "x", "last_event": "git_commit", "last_outcome": "skipped"}',
+    "event a list": b'{"version": 1, "counts": {}, '
+    b'"last_at": "x", "last_event": [], "last_outcome": "skipped"}',
+    "outcome an object": b'{"version": 1, "counts": {}, '
+    b'"last_at": "x", "last_event": "git_commit", "last_outcome": {}}',
 }
 _UNREADABLE = "privacy skips (info): unreadable record"
 

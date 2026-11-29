@@ -124,3 +124,40 @@ def test_rule(case: str, tree: Tree, monkeypatch: pytest.MonkeyPatch, _identity_
 
     assert found is verdict(expected)
     assert restricted is (expected != "OUT")
+
+
+_REDIRECTING = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
+)
+
+
+def test_clean_git_env(monkeypatch):
+    from axon.store.pending import clean_git_env
+
+    for name in _REDIRECTING:
+        monkeypatch.setenv(name, "x")
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "kept")
+
+    env = clean_git_env()
+
+    assert not set(_REDIRECTING) & env.keys()
+    assert (env["GIT_AUTHOR_NAME"], env["LC_ALL"]) == ("kept", "C")
+
+
+def test_both_git_callers_use_the_clean_env(tmp_path, monkeypatch):
+    from axon import identity
+    from axon.store import pending
+
+    seen = []
+
+    def run(command, **kwargs):
+        seen.append(kwargs["env"])
+        return subprocess.CompletedProcess(command, 0, "answer\n", "")
+
+    monkeypatch.setattr(pending, "clean_git_env", lambda: {"MARK": "1"})
+    monkeypatch.setattr(subprocess, "run", run)
+
+    pending._run_git(tmp_path, "rev-parse", "--git-dir")
+    identity._git_location(str(tmp_path), "--show-toplevel")
+
+    assert seen == [{"MARK": "1"}] * 2

@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from axon.hooks import git_event
+from axon.hooks.git_installer import install_hooks
 from tests._restricted_tree import (
     Recorder,
     Tree,
     forbidden,
+    git,
     init_repo,
     lesson_drafts,
     make_tree,
@@ -206,3 +210,52 @@ def test_outside_tree_is_captured(event, tree, monkeypatch, capsys):
     assert len(lesson_drafts()) == 1
     assert capsys.readouterr().err == ""
     assert not skips_path().exists()
+
+
+def _run_git_from(event: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str):
+    """A real `git commit` or `git merge` run from `mono/<folder>`; T is `mono/client`."""
+    tree = make_tree(tmp_path, monkeypatch)
+    repo = init_repo(tree.O / "mono")
+    monkeypatch.setenv("AXON_RESTRICTED_ROOT", str(repo / "client"))
+    # a capture that got through must not need a database to be seen
+    monkeypatch.setenv("AXON_PG_URL", "postgresql://x:x@127.0.0.1:1/none")
+    (repo / "client" / "x").mkdir(parents=True)
+    (repo / "other").mkdir()
+    message = ["-m", "arch: a made-up choice", "-m", "Lesson: a made-up lesson"]
+    if event == "commit":
+        command = ["git", "commit", "-q", "--allow-empty", *message]
+    else:
+        git(repo, "checkout", "-q", "-b", "side")
+        git(repo, "commit", "-q", "--allow-empty", *message)
+        git(repo, "checkout", "-q", "main")
+        command = ["git", "merge", "-q", "--ff-only", "side"]
+    install_hooks(repo)
+
+    # S603: argv list, no shell; every argument comes from this test
+    # https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true/
+    done = subprocess.run(  # noqa: S603
+        command, cwd=repo / folder, capture_output=True, text=True, timeout=60
+    )
+    assert done.returncode == 0, done.stderr
+    return repo, done
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("event", ["commit", "post-merge"])
+def test_commit_from_restricted_subfolder_is_skipped(event, tmp_path, monkeypatch):
+    repo, done = _run_git_from(event, tmp_path, monkeypatch, "client/x")
+
+    assert done.stderr.splitlines().count(_SKIPPED.strip()) == 1, done.stderr
+    assert skip_counts() == {f"git_{event.replace('-', '_')}": {"skipped": 1}}
+    assert lesson_drafts() == []
+    assert not (repo / ".axon" / "context.md").exists()
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.parametrize("folder", [".", "other"])
+def test_commit_outside_restricted_subfolder_is_captured(folder, tmp_path, monkeypatch):
+    _, done = _run_git_from("commit", tmp_path, monkeypatch, folder)
+
+    assert "restricted tree" not in done.stderr
+    assert skip_counts() == {}
+    assert len(lesson_drafts()) == 1

@@ -6,9 +6,9 @@ Run ci: `python3 -m pytest tests/config/test_ci_mount_job.py -v`
 Run native: `python3 -m pytest tests/identity/test_mount_containment_linux.py -v -rs`
 Plan: `.specs/features/f0-4b-privacy-gaps/plan.md`
 
-30 checks in 7 slices · 5 one-way doors · 0 open, of which 0 block
+31 checks in 7 slices · 5 one-way doors · 0 open, of which 0 block
 
-Check ids are the plan's criterion numbers (C23, C26 and C27 are retired). Tests: atdd. Linux only: `local` and `ci` are proven by the CI full-suite job of the pull request, `native` only by its job `mount-containment-native`. Red is taken on the tests-only commit, before any product code (plan, Order of the build). Vera's r12 low: C1's text lags the broken `.git` rule; the new rule (door 2) wins.
+Check ids are the plan's criterion numbers (C23, C26 and C27 are retired; C34 was added by Sammy 2026-11-29). Tests: atdd. Linux only: `local` and `ci` are proven by the CI full-suite job of the pull request, `native` only by its job `mount-containment-native`. Red is taken on the tests-only commit, before any product code (plan, Order of the build). Vera's r12 low: C1's text lags the broken `.git` rule; the new rule (door 2) wins.
 
 ## Checks
 
@@ -16,6 +16,8 @@ Check ids are the plan's criterion numbers (C23, C26 and C27 are retired). Tests
 
 **C1** - `workspace_verdict` judges the location, its deepest directory, git top level and git common dir; `IN`, `UNCLEAR`, `OUT` per door 2, no git when the root is `none`, never raises (AC 1)
 Proof: run local | test_rule PASSED
+Proof: run local | test_clean_git_env PASSED
+Proof: run local | test_both_git_callers_use_the_clean_env PASSED
 Red: missing function.
 
 **C18** - `containment` compares lexical and physical POSIX keys, `OUT` only with both proofs; `is_restricted` is the workspace verdict (AC 18)
@@ -26,6 +28,7 @@ Red: missing function; `is_restricted` False for `T/link`; one F0.4 assertion ch
 **C24** - Each of the cases (a)-(h) is `UNCLEAR` and refused on every write surface (AC 24)
 Proof: run local | test_unclear_cases PASSED
 Proof: run local | test_unclear_refuses_on_each_surface PASSED
+Proof: run local | test_lone_surrogate_repo_is_refused_and_counted PASSED
 Red: missing function; hooks and MCP capture.
 
 ### S2 - git hooks skip under the tree
@@ -47,12 +50,18 @@ Red: the commit is captured.
 Proof: run local | test_order_shared_check_and_fail_closed PASSED
 Red: no check, no skip line.
 
+**C34** - A commit or merge run from a folder in T, when T is a subfolder of a repository, is skipped; run from a folder outside T it is captured (AC 34, added by Sammy 2026-11-29)
+Proof: run local | test_commit_from_restricted_subfolder_is_skipped PASSED
+Proof: run local | test_commit_outside_restricted_subfolder_is_captured PASSED
+Red: the commit run in T is captured; the outside case is a guard.
+
 **C6** - Outside T capture is as before (AC 6)
 Proof: run local | test_outside_tree_is_captured PASSED
 Red: guard, passes before; break: a rule that is True for every path.
 
 **C7** - The inventory of capture handlers, callers and the 3 driver modules fails when it grows unchecked, and each driver skips under T (AC 7)
 Proof: run local | test_handlers_call_the_shared_check PASSED
+Proof: run local | test_the_inventory_follows_every_module PASSED
 Proof: run local | test_no_outside_caller_of_handlers PASSED
 Proof: run local | test_driver_modules_are_known PASSED
 Proof: run local | test_each_driver_skips_under_tree PASSED
@@ -86,6 +95,7 @@ Red: allowed.
 
 **C12** - A path-like `repo` in T is denied after normalization; a bare name is allowed (AC 12)
 Proof: run local | test_path_like_repo_under_tree_denied PASSED
+Proof: run local | test_gate_and_tool_share_the_repo_reading PASSED
 Red: allowed.
 
 **C13** - The 8 read tools work and are never judged (AC 13)
@@ -155,6 +165,7 @@ Proof: run native | test_bind_alias_denies_each_surface PASSED
 Proof: run native | test_nested_alias_and_reverse_root PASSED
 Proof: run native | test_disjoint_same_mount_control PASSED
 Proof: run ci | test_the_mount_job_is_intact PASSED
+Proof: run ci | test_each_weakening_is_seen PASSED
 Red: 2 failed on assertions and 1 passed in `mount-containment-native` on the tests-only commit.
 
 ### S7 - transcripts use the same rules
@@ -188,19 +199,34 @@ Red: the appended turn is stored.
 | 46298014863 | 50ff82e | first implementation | native: 3 passed; full suite: 4 failed (one product fault, two wrong patches in tests) |
 | 46298549306 | aade72f | deliberate breaks, reverted in the next commit | native: 3 failed; full suite: 183 failed |
 
-- Every criterion but the guards was red on 7df8faa. The guards C6, C13, the outside cases of C10 and C32, and the control of C29 passed there and failed on aade72f; C7 (b) and (c) carry a planted module as their break.
+- Every criterion but the guards was red on 7df8faa. The guards C6, C13, the outside cases of C32 and the control of C29 passed there and failed on aade72f; C7 (b) and (c) carry a planted module as their break. The 6 `outside` / `client name` cases of C10 were already red on 7df8faa (`assert 0 == 1`), on the in-tree half each appends: their outside assertions passed there and failed on aade72f. The C13 break on aade72f is half of the plan's: it computes the verdict for read tools but does not run policy step 3 for them.
 - C1 and most of C18, C24 (a)-(e) and (h) are red by the missing function, as the plan states; C28 and C30 fail on behaviour (`is_restricted` is False), except `test_none_reads_no_mount_evidence` and the `OUT` and `IN` rows, which are red by the missing function.
 - Contract test against the workflow of efe0d7f1 (local run): 2 failed, the first naming the missing job.
 - C17: every count was 0 at efe0d7f1.
 - Tests changed after their red: `test_note_refused_under_tree` no longer wants an empty stdout (`axon session` prints its own line); the C13, C15 and C25 tests patched the decorator instead of its module, so their red was taken again on aade72f.
 
+## Fix round 1
+
+Review 6104408984 (Rita F1-F6), Vera's final acceptance of 30d40b6 and Ines's job review. The red of the product changes is taken on a tests-only commit in this pull request's CI.
+
+| Finding | Check and proof | Seen failing by |
+| --- | --- | --- |
+| Rita F1, subfolder commit | C34 | the tests-only commit |
+| Rita F2, list or object in the record | C22, new rows of `_CORRUPT` | the tests-only commit |
+| Rita F3, two readings of `repo` | C12, `test_gate_and_tool_share_the_repo_reading` | the tests-only commit |
+| Rita F4, copied git environment | C1, the two `clean_git_env` tests | the tests-only commit |
+| Vera 5, lone surrogate in `repo` | C24, `test_lone_surrogate_repo_is_refused_and_counted` | the tests-only commit |
+| Rita F5 and Vera 1, inventory of one module | C7, `test_the_inventory_follows_every_module` | the former walk finds nothing in the planted modules (local run) |
+| Rita F6 and Ines 1-2, job contract | C29, new weakenings of `test_each_weakening_is_seen` | the former `problems` accepts them (local run) |
+| Vera 4, loose stdout | C8, exact stdout per command | guard: not seen failing |
+
 ## Coverage
 
 | Set (size) | Member -> proof | Unproven |
 | --- | --- | --- |
-| acceptance criteria (30) | `1` C1 · `2` C2 · `3` C3 · `4` C4 · `5` C5 · `6` C6 · `7` C7 · `8` C8 · `9` C9 · `10` C10 · `11` C11 · `12` C12 · `13` C13 · `14` C14 · `15` C15 · `16` C16 · `17` C17 · `18` C18 · `19` C19 · `20` C20 · `21` C21 · `22` C22 · `24` C24 · `25` C25 · `28` C28 · `29` C29 · `30` C30 · `31` C31 · `32` C32 · `33` C33 | - |
+| acceptance criteria (31) | `1` C1 · `2` C2 · `3` C3 · `4` C4 · `5` C5 · `6` C6 · `7` C7 · `8` C8 · `9` C9 · `10` C10 · `11` C11 · `12` C12 · `13` C13 · `14` C14 · `15` C15 · `16` C16 · `17` C17 · `18` C18 · `19` C19 · `20` C20 · `21` C21 · `22` C22 · `24` C24 · `25` C25 · `28` C28 · `29` C29 · `30` C30 · `31` C31 · `32` C32 · `33` C33 · `34` C34 | - |
 | one-way doors (5) | `containment` C18, C24, C28, C30 · `workspace verdict` C1, C32 · `hook check` C2, C5, C19 · `outputs and counter` C16, C22 · `MCP verdict and order` C11, C14, C20 | - |
-| capture surfaces (6) | `git commit` C2 · `git post-merge` C3 · `note` C8 · `session note` C8 · `adr add` C9 · `MCP write` C11 | - |
+| capture surfaces (6) | `git commit` C2, C34 · `git post-merge` C3, C34 · `note` C8 · `session note` C8 · `adr add` C9 · `MCP write` C11 | - |
 | MCP tools (16) | C11, C13, table-driven over all 16 | - |
 | transcript surfaces (6) | `transcript_is_restricted` C31 · `import_transcript` C31 · `activity backfill` C31 · `compact-hook` C31 · `session save` C31 · `run_session_end` C31 | - |
 | activity commands (2) | `activity run` C32 · `activity import` C32 | - |
@@ -221,7 +247,7 @@ Red: the appended turn is stored.
 
 ## Handoff
 
-- **Settled mid-build:** none
+- **Settled mid-build:** four differences from the plan's text: `..` after a link is also judged as the kernel reads it; the hook's git calls drop stderr and its logger sits under `axon`; `activity run` reads the default workspace at call time; any allowlisted value holding `/` is hashed on a call that is not `OUT`
 - **Dispatched:** none
 - **Boundary:** C1-C22, C24, C25, C28-C33 closed at the pull request's head
 - **Abandoned:** none

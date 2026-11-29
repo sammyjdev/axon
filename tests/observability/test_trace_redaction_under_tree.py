@@ -15,6 +15,7 @@ from tests._restricted_tree import (
     make_tree,
     record_mcp_stores,
     set_session_root,
+    skip_counts,
 )
 
 
@@ -70,3 +71,16 @@ async def test_allowed_call_unchanged(tmp_path: Path, monkeypatch: pytest.Monkey
         "risk": "write", "summary_len": 1, "summary_sha8": _sha8("s"), "repo": str(tree.O),
         "files": None, "symbols": None, "agent": "codex",
     }
+
+
+async def test_lone_surrogate_repo_is_refused_and_counted(tmp_path, monkeypatch):
+    tree = make_tree(tmp_path, monkeypatch)
+    recorder = record_mcp_stores(monkeypatch)
+    set_session_root(monkeypatch, tree.O)
+
+    outcome = await call_tool("axon_capture", {"summary": "s", "repo": "/x/\udcff"})
+
+    assert is_tree_denial(outcome, "unproven"), outcome
+    assert recorder.writes == []
+    assert skip_counts() == {"mcp_write": {"unclear": 1}}
+
