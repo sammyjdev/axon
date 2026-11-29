@@ -233,7 +233,9 @@ async def _asyncpg(port: int, how: str) -> None:
     if how == "connect":
         await asyncpg.connect(dsn, timeout=5)
     else:
-        await asyncpg.create_pool(dsn, min_size=1, max_size=1, timeout=5)
+        # min_size=0: with more, the pool also dials on its own, beside this call
+        pool = await asyncpg.create_pool(dsn, min_size=0, max_size=1, timeout=5)
+        await pool.acquire()
 
 
 def _driver(name: str, entry: str, port: int) -> None:

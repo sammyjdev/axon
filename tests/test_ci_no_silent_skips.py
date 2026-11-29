@@ -17,7 +17,7 @@ _TESTS = Path(__file__).resolve().parent
 _CI = _TESTS.parent / ".github" / "workflows" / "ci.yml"
 _OPTIONAL = {"testcontainers.postgres": "pg", "fastapi": "http", "httpx": "http"}
 #: A file whose skip is inside one case: the case carries the marker.
-_CASE_ONLY = {"identity/test_reads_still_work.py"}
+_CASE_ONLY = {"identity/test_reads_still_work.py", "test_no_live_database.py"}
 
 _SKIPS = """\
 import pytest
