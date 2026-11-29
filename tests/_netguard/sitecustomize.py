@@ -235,7 +235,7 @@ def install():
     if state is not None:
         return state
     for name in _DRIVERS:
-        if sys.modules.get(name) is not None and name != "psycopg2":
+        if sys.modules.get(name) is not None:
             _wrap_driver(sys.modules[name])
     if "uvloop" in sys.modules:
         sys.modules["uvloop"] = None
