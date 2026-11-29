@@ -256,7 +256,8 @@ async def test_a_unicode_escaped_or_symlinked_restricted_cwd_is_still_skipped(
     for cwd_json in (f'"{escaped}"', json.dumps(str(tmp_path / "alias"))):
         path = tmp_path / "r.jsonl"
         path.write_text(
-            _codex_lines(_outside(tmp_path)) + '{"type": "turn_context", "payload": {"cwd": ' + cwd_json + "}}\n"
+            _codex_lines(_outside(tmp_path))
+            + '{"type": "turn_context", "payload": {"cwd": ' + cwd_json + "}}\n"
         )
         assert (await import_transcript(path, repo)).skipped == "restricted cwd", cwd_json
 

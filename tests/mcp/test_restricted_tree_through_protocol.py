@@ -24,6 +24,7 @@ from tests._restricted_tree import (
     init_repo,
     is_tree_denial,
     make_tree,
+    patch_write_verdict,
     record_mcp_stores,
     refusals_bytes,
     set_session_root,
@@ -133,10 +134,7 @@ async def test_read_tools_work_under_tree(tool, tree, monkeypatch):
         return None
 
     monkeypatch.setattr(PolicyRegistry, "decide_tool_action", decide)
-    monkeypatch.setattr(
-        "axon.observability.traced_tool.mcp_write_verdict",
-        lambda _bound: judged.append("verdict"), raising=False,
-    )
+    patch_write_verdict(monkeypatch, lambda _bound: judged.append("verdict"))
     monkeypatch.setattr(server, "_probe_postgres", no_probe)
     monkeypatch.setattr("axon.activity.conversations.search_conversations", nothing)
     monkeypatch.setattr("axon.validation.aggregate.pass_rate", no_stats)
@@ -184,9 +182,7 @@ async def test_every_write_tool_passes_the_verdict(risk, tree, tmp_path, monkeyp
         order.append("verdict")
         return verdict("IN")
 
-    monkeypatch.setattr(
-        "axon.observability.traced_tool.mcp_write_verdict", judge, raising=False
-    )
+    patch_write_verdict(monkeypatch, judge)
     store = TraceStore(runtime=SimpleNamespace(data_root=tmp_path / "data"))
     append = store.append
 

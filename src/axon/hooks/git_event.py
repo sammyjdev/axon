@@ -38,7 +38,9 @@ from axon.identity import (
 from axon.store.privacy_skips import record_privacy_skip
 from axon.store.session_store import SessionStore
 
-logger = logging.getLogger(__name__)
+# not __name__: git runs this module as `__main__`, outside the `axon` logger that
+# `main` keeps off the terminal
+logger = logging.getLogger(f"{__package__}.git_event")
 
 _AGENTS = {"claude-code", "codex", "cursor", "manual"}
 

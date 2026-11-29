@@ -17,6 +17,7 @@ from tests._restricted_tree import (
     forbid_mcp_stores,
     is_tree_denial,
     make_tree,
+    patch_write_verdict,
     set_session_root,
     skip_counts,
     skips_path,
@@ -50,11 +51,7 @@ def test_seed_without_session_root(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         return original(self, **kwargs)
 
     monkeypatch.setattr(PolicyRegistry, "decide_tool_action", spy)
-    monkeypatch.setattr(
-        "axon.observability.traced_tool.mcp_write_verdict",
-        lambda _bound: decided.append("verdict"),
-        raising=False,
-    )
+    patch_write_verdict(monkeypatch, lambda _bound: decided.append("verdict"))
     fixture = Path(__file__).parent.parent / "fixtures" / "lessons" / "agent-errors.json"
     data = json.loads(fixture.read_text(encoding="utf-8"))
     del data["lessons"][2:]

@@ -264,6 +264,15 @@ def is_tree_denial(outcome: Any, restricted: str) -> bool:
     )
 
 
+def patch_write_verdict(monkeypatch: pytest.MonkeyPatch, judge: Callable[..., Any]) -> None:
+    """Replace the MCP verdict. By module: `axon.observability.traced_tool` as a dotted
+    name is the decorator of that name, which the package re-exports."""
+    import importlib
+
+    module = importlib.import_module("axon.observability.traced_tool")
+    monkeypatch.setattr(module, "mcp_write_verdict", judge)
+
+
 def claude_line(cwd: str | None = None, text: str = "a made-up request", **extra: Any) -> str:
     row = {
         "type": "user", "sessionId": "s-1", "uuid": f"u-{text}",
