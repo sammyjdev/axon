@@ -16,6 +16,10 @@ from axon.config.runtime import load_runtime_config
 
 def git(repo: Path, *args: str) -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_DIR")}
+    # S603: argv list, no shell, and every argument comes from these tests.
+    # https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true/
+    # S607: git is looked up on PATH because its location differs per machine.
+    # https://docs.astral.sh/ruff/rules/start-process-with-partial-path/
     return subprocess.run(  # noqa: S603
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",  # noqa: S607
          "-c", "commit.gpgsign=false", *args],
@@ -96,7 +100,7 @@ def _importable(monkeypatch: pytest.MonkeyPatch, target: str) -> None:
     if not target.startswith("axon.activity.agy_runner."):
         return
     try:
-        import axon.activity.agy_runner  # noqa: F401
+        import axon.activity.agy_runner
     except ImportError:
         import axon.activity
 

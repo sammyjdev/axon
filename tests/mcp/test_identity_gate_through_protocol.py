@@ -98,11 +98,13 @@ async def test_write_tools_denied_read_tools_work_write(no_identity, monkeypatch
     assert _record()["count_by_code"] == {"identity_missing": 1}
 
 
+_RECALLED = "recalled context sentinel"
+
 _READ_TOOLS = {
     "get_session_memory": ({"project": "p"}, "Nenhuma memória de sessão"),
     "axon_search_lessons": ({"query": "q"}, "no lessons matching"),
     "axon_search_conversations": ({"query": "q"}, "no conversation matching"),
-    "axon_get_context": ({"repo": "p"}, ""),
+    "axon_get_context": ({"repo": "p"}, _RECALLED),
     "axon_search": ({"query": "q", "repo": "p"}, "no decisions matching"),
     "axon_validation_stats": ({"repo": "p"}, "no decisions for p."),
     "axon_health": ({}, "# AXON health"),
@@ -125,7 +127,7 @@ async def test_write_tools_denied_read_tools_work_read(no_identity, monkeypatch,
         return []
 
     async def context(*_a, **_kw):
-        return ""
+        return _RECALLED
 
     async def no_stats(**_kw):
         return None

@@ -97,6 +97,9 @@ async def _snapshot(dsn: str) -> dict[str, tuple[int, str | None]]:
         for table in _AXON_TABLES:
             if await con.fetchval("SELECT to_regclass($1)", table) is None:
                 continue
+            # S608: {table} comes from the _AXON_TABLES constant, never from input, and SQL
+            # cannot bind an identifier as a parameter.
+            # https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/
             row = await con.fetchrow(
                 f"SELECT count(*), md5(string_agg(t::text, ',' ORDER BY t::text)) "  # noqa: S608
                 f"FROM {table} t"
