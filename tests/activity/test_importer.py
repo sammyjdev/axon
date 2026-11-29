@@ -321,17 +321,35 @@ def test_a_tilde_in_the_variable_means_the_home_directory(
     assert importer.is_restricted(str(Path.home() / "employer" / "repo")) is True
 
 
-def test_without_the_variable_the_default_tree_is_restricted(
-    _reload_importer_afterwards, monkeypatch
+def _declare_root(identity: Path, root: Path) -> None:
+    identity.write_text(
+        identity.read_text(encoding="utf-8").replace('"none"', f"'{root.as_posix()}'"),
+        encoding="utf-8",
+    )
+
+
+def test_without_the_variable_the_identity_gate_decides(
+    _reload_importer_afterwards, _identity_declared, monkeypatch, tmp_path
 ):
     monkeypatch.delenv("AXON_RESTRICTED_ROOT", raising=False)
     importlib.reload(importer)
-    assert importer.is_restricted("~/dev/client-a/repo") is True
+    inside = str(tmp_path / "employer" / "repo")
+    assert importer.is_restricted(inside) is False
+    assert importer.is_restricted("~/dev/client-a/repo") is False
+
+    (tmp_path / "employer").mkdir()
+    _declare_root(_identity_declared, tmp_path / "employer")
+
+    assert importer.is_restricted(inside) is True
 
 
-def test_an_empty_variable_keeps_the_default_tree_restricted(
-    _reload_importer_afterwards, monkeypatch
+def test_an_empty_variable_falls_back_to_the_identity_gate(
+    _reload_importer_afterwards, _identity_declared, monkeypatch, tmp_path
 ):
     monkeypatch.setenv("AXON_RESTRICTED_ROOT", "")
     importlib.reload(importer)
-    assert importer.is_restricted("~/dev/client-a/repo") is True
+    (tmp_path / "employer").mkdir()
+    _declare_root(_identity_declared, tmp_path / "employer")
+
+    assert importer.is_restricted(str(tmp_path / "employer" / "repo")) is True
+    assert importer.is_restricted("~/dev/client-a/repo") is False
