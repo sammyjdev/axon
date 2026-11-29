@@ -8,11 +8,17 @@ workspace nobody knows is skipped rather than assumed safe.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from axon.activity import importer
+from axon.activity.export import event_to_jsonl_line, jsonl_line_to_event
+from axon.activity.models import ActivityEvent
+from axon.activity.service import IngestResult
+from axon.cli.pb import app
 
 
 @pytest.fixture
@@ -91,9 +97,61 @@ def test_unknown_workspace_skipped_with_file_gate(_identity_declared, monkeypatc
     assert _reason(tmp_path, workspaces=[None]) == "unknown workspace"
 
 
-def test_declared_none_imports(monkeypatch, tmp_path):
-    monkeypatch.setattr(importer, "RESTRICTED_ROOT", None)
+@pytest.mark.parametrize("source", ["file", "variable"])
+def test_declared_none_imports(source, monkeypatch, tmp_path):
+    """`"none"` lets `activity import` store a session of unknown workspace.
 
-    assert _reason(tmp_path, workspaces=[None]) is None
-    assert _reason(tmp_path, workspaces=[str(tmp_path / "anywhere")]) is None
-    assert _reason(tmp_path, declared=str(tmp_path / "anywhere")) is None
+    The identity file every test gets already declares `"none"` (`file`);
+    `variable` declares it through AXON_RESTRICTED_ROOT as well.
+    """
+    if source == "variable":
+        monkeypatch.setenv("AXON_RESTRICTED_ROOT", "none")
+    received: list[ActivityEvent] = []
+
+    class Repository:
+        def __init__(self, dsn: str) -> None:
+            pass
+
+        async def ensure_schema(self) -> None:
+            pass
+
+        async def get_session(self, session_id: str) -> None:
+            return None
+
+        async def close(self) -> None:
+            pass
+
+    class Service:
+        def __init__(self, repo: Repository) -> None:
+            pass
+
+        async def import_events(self, lines: list[str]) -> IngestResult:
+            received.extend(jsonl_line_to_event(line) for line in lines)
+            return IngestResult(spooled=0, stored=len(received), warnings=[])
+
+    monkeypatch.setattr("axon.activity.repository.PostgresActivityRepository", Repository)
+    monkeypatch.setattr("axon.activity.service.ActivityService", Service)
+    event = ActivityEvent(
+        event_id="e1",
+        harness="claude-code",
+        source_id="src-1",
+        session_id="s1",
+        occurred_at="2026-10-01T10:00:00Z",
+        ingested_at="2026-10-01T10:00:00Z",
+        kind="user_message",
+        content={"text": "hello"},
+        coverage="full",
+        redactions=[],
+    )
+    export = tmp_path / "export.jsonl"
+    export.write_text(event_to_jsonl_line(event), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        app, ["activity", "import", "--harness", "claude-code", "--path", str(export)]
+    )
+
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert report["skipped"] == {}
+    assert received == [event]
+    assert report["imported"] == 1

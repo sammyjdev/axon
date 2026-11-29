@@ -86,8 +86,10 @@ Proof: run local | test_unknown_workspace_skipped_with_file_gate PASSED
 Red: before the code exists.
 
 **C17** - With `none`, import skips nothing for restriction and imports an unknown workspace (AC 17)
-Proof: run local | test_declared_none_imports PASSED
-Red: before the code exists.
+Amended by Sammy 2026-11-29 (proof and red only; the criterion is unchanged). `"none"` is declared in the identity file (`file`) or set as `AXON_RESTRICTED_ROOT=none` (`variable`); `axon activity import --harness claude-code --path <export.jsonl>` runs through `CliRunner` with one event and no workspace, with `PostgresActivityRepository` and `ActivityService` replaced by in-memory recorders; exit 0, `skipped == {}`, the recorder received that event and `imported` is 1; `importer.RESTRICTED_ROOT` is not set.
+Proof: run local | test_declared_none_imports[file] PASSED
+Proof: run local | test_declared_none_imports[variable] PASSED
+Red: on base `[variable]` reports `skipped == {"unknown workspace": 1}` and the recorder receives nothing; `[file]` passes on base and is a guard.
 
 **C18** - `work_projects` is configured by env names or a valid file list; unconfigured `get_adrs` returns the message and never raises (AC 18)
 Proof: run local | test_work_projects_configured PASSED
