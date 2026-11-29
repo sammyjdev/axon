@@ -1814,7 +1814,7 @@ def activity_backfill(
         except (OSError, asyncpg.PostgresError) as exc:
             if not dry_run:
                 raise
-            typer.echo(f"[axon] backfill: no database ({exc}); counting whole files", err=True)
+            typer.echo(f"[axon] backfill: no database ({exc}); counting every file", err=True)
             await repo.close()
             repo = None
         try:

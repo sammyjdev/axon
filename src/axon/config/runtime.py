@@ -152,12 +152,12 @@ def get_runtime_sources() -> dict[str, str]:
 def get_axon_config_path() -> Path:
     config_env = os.environ.get("AXON_CONFIG")
     if config_env:
-        return Path(config_env).expanduser()
+        return Path(config_env).expanduser().absolute()
     new_path = Path.cwd() / "axon.toml"
     legacy_path = Path.cwd() / "prometheus.toml"
     # Compat: read legacy prometheus.toml if axon.toml ainda nao existe.
     # Migration: rename file localmente. Sem warning duro pra nao poluir CLI.
-    if not new_path.exists() and legacy_path.exists():
+    if new_path.exists() and legacy_path.exists():
         return legacy_path
     return new_path
 
