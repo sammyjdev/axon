@@ -95,6 +95,17 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: install project + dev and http extras
         run: pip install -e ".[dev,http]"
+      - name: preflight (nothing listens on 5433)
+        shell: bash
+        run: |
+          if test -n "${AXON_PG_URL+set}${AXON_LESSONS_PG_URL+set}"; then echo 'preflight: AXON_PG_URL or AXON_LESSONS_PG_URL is set'; exit 1; fi
+          rc=0
+          out="$(ss -H -ltn 'sport = :5433' 2>"$RUNNER_TEMP/ss.err")" || rc=$?
+          err="$(cat "$RUNNER_TEMP/ss.err")"
+          printf 'ss exit=%s stdout=[%s] stderr=[%s]\n' "$rc" "$out" "$err"
+          test "$rc" -eq 0
+          test -z "$out"
+          test -z "$err"
       - name: pytest (whole suite)
         # With CI set, a pg or http test that would skip fails (tests/conftest.py).
         env:
