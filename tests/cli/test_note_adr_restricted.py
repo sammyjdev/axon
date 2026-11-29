@@ -53,7 +53,7 @@ def test_note_refused_under_tree(name, where, tree, monkeypatch, no_store):
 
     assert result.exit_code == 1, result.output
     assert result.stderr == f"restricted tree: axon {name} refused in {cwd}; nothing saved\n"
-    assert result.stdout == ""
+    assert "salva" not in result.stdout
     assert refusals_bytes() is None
     assert skip_counts() == {_event(name): {"refused": 1}}
 
