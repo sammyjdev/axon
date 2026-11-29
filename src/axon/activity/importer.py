@@ -18,11 +18,11 @@ from typing import Literal
 from axon.activity.adapters.claude_code import parse_claude_code_session
 from axon.activity.adapters.codex import parse_codex_session
 from axon.activity.repository import PostgresActivityRepository
-from axon.identity import resolve_gates
+from axon.identity import resolve_gates, workspace_is_restricted
 
 Harness = Literal["claude-code", "codex"]
 
-# Off-limits tree (employer work): a session there is skipped on its cwd alone.
+# Off-limits tree (employer work): a session there is skipped on where it ran.
 # None means the restricted_root gate decides, read at call time; tests set a path.
 RESTRICTED_ROOT: Path | None = None
 _SNIFF_LINES = 200
@@ -69,7 +69,9 @@ def _enters_restricted(path: Path) -> bool:
     # Only lines that can carry a cwd key are parsed: one spelling it plainly,
     # or one with a \u escape that could spell it. Matching the tree's name in
     # the raw bytes would miss an escaped or symlinked spelling of the path.
-    root = _restricted_root()
+    # Within this one scan a cwd found outside is not judged again; the set is
+    # gone when the scan returns, because a mount can change between two scans.
+    outside: set[str] = set()
     with open(path, "rb") as handle:
         for line in handle:
             if b"cwd" not in line and b"\\u" not in line:
@@ -82,8 +84,11 @@ def _enters_restricted(path: Path) -> bool:
                 continue
             payload = entry.get("payload")
             cwds = [entry.get("cwd"), payload.get("cwd") if isinstance(payload, dict) else None]
-            if any(isinstance(c, str) and _is_under(c, root) for c in cwds):
-                return True
+            for cwd in cwds:
+                if isinstance(cwd, str) and cwd not in outside:
+                    if is_restricted(cwd):
+                        return True
+                    outside.add(cwd)
     return False
 
 
@@ -98,28 +103,19 @@ def _named_root() -> str | None:
     return None if value == "none" else value
 
 
-def _restricted_root() -> Path | str | None:
-    return RESTRICTED_ROOT if RESTRICTED_ROOT is not None else _named_root()
-
-
-def _is_under(cwd: str | None, root: Path | str | None) -> bool:
-    # a named root that is missing or relative still keeps its paths out
-    if not cwd or root is None:
-        return False
-    try:
-        path = Path(cwd).expanduser().resolve()
-    except (ValueError, RuntimeError):  # symlink loop, corrupt path: unproven is restricted
-        return True
-    except OSError:
-        return False
-    try:
-        return path.is_relative_to(Path(root).expanduser().resolve())
-    except (OSError, ValueError, RuntimeError):
-        return False
-
-
 def is_restricted(cwd: str | None) -> bool:
-    return bool(cwd) and _is_under(cwd, _restricted_root())
+    """True when `cwd`, or the repository it belongs to, is under the tree or
+    cannot be shown to be outside it."""
+    return bool(cwd) and workspace_is_restricted(cwd)
+
+
+def _restricted_since(path: Path, cwd: str | None) -> bool:
+    """A fresh look at what was just read: the harness may have entered the tree
+    after the first scan. A scan that fails proves nothing."""
+    try:
+        return transcript_is_restricted(path, cwd)
+    except Exception:
+        return True
 
 
 def import_skip_reason(
@@ -163,6 +159,9 @@ async def import_transcript(
     parse = parse_claude_code_session if harness == "claude-code" else parse_codex_session
     parsed = parse(path, prior_cursor=prior)
     if not parsed.events and prior is not None:
+        return result
+    if _restricted_since(path, cwd):
+        result.skipped = "restricted cwd"
         return result
 
     result.sessions = len(parsed.sessions)
