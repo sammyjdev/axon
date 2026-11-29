@@ -40,7 +40,7 @@ def _block(event: str) -> str:
     return (
         f"{_BEGIN}\n"
         "# managed by `axon install-hooks` — failure never blocks git\n"
-        f"{py} -m axon.hooks.git_event {event} 2>/dev/null || true\n"
+        f"{py} -m axon.hooks.git_event {event} || true\n"
         f"{_END}\n"
     )
 
