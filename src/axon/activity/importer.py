@@ -107,7 +107,13 @@ def _is_under(cwd: str | None, root: Path | str | None) -> bool:
     if not cwd or root is None:
         return False
     try:
-        return Path(cwd).expanduser().resolve().is_relative_to(Path(root).expanduser().resolve())
+        path = Path(cwd).expanduser().resolve()
+    except (ValueError, RuntimeError):  # symlink loop, corrupt path: unproven is restricted
+        return True
+    except OSError:
+        return False
+    try:
+        return path.is_relative_to(Path(root).expanduser().resolve())
     except (OSError, ValueError, RuntimeError):
         return False
 

@@ -119,4 +119,5 @@ def test_is_restricted_never_raises(monkeypatch):
     anywhere = os.path.abspath("made-up")
 
     assert importer.is_restricted(anywhere) is False
-    assert importer.is_restricted("bad\x00path") is False
+    # a cwd nobody can resolve cannot be shown to be outside the named tree
+    assert importer.is_restricted("bad\x00path") is True
