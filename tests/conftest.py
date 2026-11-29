@@ -373,6 +373,10 @@ def _isolate_axon_engine(
             )
         if hasattr(srv, "_outcome_store"):
             monkeypatch.setattr(srv, "_outcome_store", None)
+        # What `axon serve` learned from one test's environment must not decide
+        # the next test's writes (F0.4b door 5).
+        if hasattr(srv, "_SESSION_ROOT"):
+            monkeypatch.setattr(srv, "_SESSION_ROOT", None)
 
     # `axon.cli.pb` binds its own `_RUNTIME` at import (pb.py:50) and builds a
     # TraceStore from it per search, so CLI tests appended to the operator's real

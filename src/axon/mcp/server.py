@@ -49,6 +49,21 @@ _outcome_store: OutcomeStore | None = None
 _session_store: SessionStore | None = None
 _lesson_store: LessonStore | None = None
 
+# The directory writes are trusted to come from. None until `load_session_root`
+# runs, and when the client gave none: then no write is proven to be outside the
+# restricted tree. Its verdict is never kept, only the value.
+_SESSION_ROOT: str | None = None
+
+
+def load_session_root() -> None:
+    """Read once, at `axon serve` start, never from a caller's argument."""
+    global _SESSION_ROOT
+    _SESSION_ROOT = (
+        os.environ.get("AXON_SESSION_ROOT", "").strip()
+        or os.environ.get("CLAUDE_PROJECT_DIR")
+        or None
+    )
+
 
 def _get_outcome_store() -> OutcomeStore:
     global _outcome_store
@@ -239,6 +254,17 @@ def _is_path_like(val: str) -> bool:
     )
 
 
+def _repo_place(repo: object) -> str | Path | None:
+    """The folder a `repo` argument names, None for no value or a bare name.
+
+    The write gate judges this same value, so the two cannot drift apart.
+    """
+    if repo is None or isinstance(repo, Path):
+        return repo
+    val = str(repo).strip()
+    return val if val and _is_path_like(val) else None
+
+
 @overload
 def _resolve_repo(repo: str | Path | None = None, *, allow_none: Literal[False] = False) -> str: ...
 @overload
@@ -253,15 +279,12 @@ def _resolve_repo(
     are resolved via repo_identity.
     None falls back to _detect_repo() unless allow_none=True.
     """
-    if repo is None:
-        return None if allow_none else _detect_repo()
-    if isinstance(repo, Path):
-        return repo_identity(repo.resolve())
-    val = str(repo).strip()
+    place = _repo_place(repo)
+    if place is not None:
+        return repo_identity(Path(place).resolve())
+    val = "" if repo is None else str(repo).strip()
     if not val:
         return None if allow_none else _detect_repo()
-    if _is_path_like(val):
-        return repo_identity(Path(val).resolve())
     return val
 
 
@@ -425,6 +448,18 @@ async def axon_record_lesson(
     client's lessons cannot land in another's database. Returns the new
     lesson's id.
     """
+    return await _record_lesson_impl(kind, triggers, mistake, tell, fix, source)
+
+
+async def _record_lesson_impl(
+    kind: str,
+    triggers: list[str],
+    mistake: str,
+    tell: str,
+    fix: str,
+    source: str,
+) -> str:
+    """The body of `axon_record_lesson`; `axon seed-lessons` calls it directly."""
     create = LessonCreate(
         kind=kind,
         triggers=triggers,
@@ -713,6 +748,7 @@ async def axon_health() -> str:
 
 
 def main() -> None:
+    load_session_root()
     mcp.run()
 
 

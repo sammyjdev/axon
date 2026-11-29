@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Literal
 
 from axon.config.runtime import RuntimeConfig, is_corporate_context, load_runtime_config
-from axon.identity import IdentityMissingError, require_identity
+from axon.identity import Containment, IdentityMissingError, require_identity
 from axon.observability.compliance import ComplianceEvent, emit_compliance_event
 from axon.observability.trace_store import TracePayload, TraceStore
 
@@ -45,6 +45,7 @@ class ReasonCode(StrEnum):
     DENY_DESTRUCTIVE_NO_CONSENT = "DENY_DESTRUCTIVE_NO_CONSENT"
     DENY_RESTRICTED_TOOL_WRITE = "DENY_RESTRICTED_TOOL_WRITE"
     DENY_IDENTITY_MISSING = "DENY_IDENTITY_MISSING"
+    DENY_RESTRICTED_TREE_WRITE = "DENY_RESTRICTED_TREE_WRITE"
 
 
 class PolicyDenied(Exception):
@@ -219,7 +220,9 @@ class PolicyRegistry:
         *,
         risk: Literal["read", "write", "destructive"],
         ctx: str | None = None,
+        tree: Containment = Containment.OUT,
     ) -> PolicyDecision:
+        """`tree` is where the call runs; anything but `OUT` denies a write."""
         sensitivity = self._sensitivity_from_ctx(ctx)
 
         def _build(
@@ -259,6 +262,12 @@ class PolicyRegistry:
                 ReasonCode.DENY_IDENTITY_MISSING,
                 message=str(refused),
                 identity_code=refused.code,
+            )
+        elif risk in ("write", "destructive") and tree is not Containment.OUT:
+            decision = _build(
+                False,
+                ReasonCode.DENY_RESTRICTED_TREE_WRITE,
+                restricted="tree" if tree is Containment.IN else "unproven",
             )
         elif risk == "destructive" and not _env_truthy("AXON_ALLOW_DESTRUCTIVE"):
             decision = _build(False, ReasonCode.DENY_DESTRUCTIVE_NO_CONSENT)

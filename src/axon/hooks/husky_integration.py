@@ -22,7 +22,7 @@ def wrapper_text(event: str) -> str:
     logical = HOOKS.get(event, event)
     return (
         "# >>> AXON >>>\n"
-        f"{py} -m axon.hooks.git_event {logical} 2>/dev/null || true\n"
+        f"{py} -m axon.hooks.git_event {logical} || true\n"
         "# <<< AXON <<<\n"
     )
 

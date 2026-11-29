@@ -118,6 +118,7 @@ def test_is_restricted_never_raises(monkeypatch):
 
     anywhere = os.path.abspath("made-up")
 
-    assert importer.is_restricted(anywhere) is False
+    # a root nobody can resolve cannot be shown to be elsewhere (F0.4b criteria 18, 24)
+    assert importer.is_restricted(anywhere) is True
     # a cwd nobody can resolve cannot be shown to be outside the named tree
     assert importer.is_restricted("bad\x00path") is True

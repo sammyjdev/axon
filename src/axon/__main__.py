@@ -314,6 +314,7 @@ def status(
     from axon.cli.pb import _get_db_path
     from axon.core.repo_identity import repo_identity
     from axon.store.pending import read_spool_refusals, spool_refusals_path
+    from axon.store.privacy_skips import status_line
     from axon.store.session_store import SessionStore
 
     repo_name = repo or repo_identity()
@@ -335,6 +336,8 @@ def status(
                 f"capture refusals: {refusals['count']} ({codes}; last {refusals['last_at']} "
                 f"{refusals['last_code']}: {refusals['last_reason']})"
             )
+
+    typer.echo(status_line())
 
     async def _decisions():
         store = SessionStore(_get_db_path())

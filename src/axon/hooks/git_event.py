@@ -9,7 +9,9 @@ send, does nothing.
 Only a commit that carries a signal is captured, and no handler calls an LLM:
 ``arch:`` / ``decision:`` subjects and the ``ADR-Decision:`` trailer become a
 draft Decision, a ``Lesson:`` trailer becomes a lesson draft. A plain commit
-touches nothing (dec-138).
+touches nothing (dec-138). Under the restricted root nothing is captured: every
+capture handler asks `hook_capture_allowed` first (F0.4b). A repository with a
+working tree that contains the restricted root is skipped as a whole.
 """
 
 from __future__ import annotations
@@ -26,16 +28,33 @@ from axon.adr.signal import Signal, SignalKind, detect, detect_lesson
 from axon.core.decision import SUMMARY_MAX_LEN, Decision
 from axon.core.repo_identity import repo_identity
 from axon.hooks.file_bridge import update_context_file
-from axon.identity import IdentityMissingError, require_identity
+from axon.identity import (
+    Containment,
+    IdentityMissingError,
+    containment,
+    hosting_repository_verdict,
+    require_identity,
+    unclear_reason,
+    workspace_verdict,
+)
+from axon.store.privacy_skips import record_privacy_skip
 from axon.store.session_store import SessionStore
 
-logger = logging.getLogger(__name__)
+# not __name__: git runs this module as `__main__`, outside the `axon` logger that
+# `main` keeps off the terminal
+logger = logging.getLogger(f"{__package__}.git_event")
 
 _AGENTS = {"claude-code", "codex", "cursor", "manual"}
 
 
 def _git(args: list[str], cwd: Path | None = None) -> str:
-    return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()  # noqa: S603, S607
+    # stderr: the hook's own reaches the terminal now, and git's is not for it
+    return subprocess.check_output(  # noqa: S603
+        ["git", *args],  # noqa: S607
+        cwd=cwd,
+        text=True,
+        stderr=subprocess.DEVNULL,
+    ).strip()
 
 
 def _repo_root(cwd: Path | None = None) -> Path:
@@ -53,6 +72,56 @@ def _default_store() -> SessionStore:
     return SessionStore(db_path=load_runtime_config().data_root / "axon.db")
 
 
+# git exports these to a hook; each is a location too. GIT_PREFIX is the folder the
+# command was run in, relative to the top level, where git moves the hook's cwd.
+_INHERITED_LOCATIONS = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_PREFIX")
+
+
+def _hook_verdict(cwd: Path | None) -> tuple[Containment, str]:
+    where = cwd or Path.cwd()
+    worst, reason = workspace_verdict(where), unclear_reason()
+    for name in _INHERITED_LOCATIONS:
+        value = os.environ.get(name)
+        if not value or worst is Containment.IN:
+            continue
+        verdict = containment(value, base=where)
+        if verdict is Containment.IN:
+            worst = verdict
+        elif verdict is Containment.UNCLEAR and worst is Containment.OUT:
+            worst, reason = verdict, unclear_reason()
+    if worst is not Containment.IN:
+        # a repository that holds the restricted root is skipped as a whole: git
+        # does not always say which folder the command was run in
+        verdict = hosting_repository_verdict(
+            where,
+            git_dirs=[v for n in ("GIT_DIR", "GIT_COMMON_DIR") if (v := os.environ.get(n))],
+            work_tree=os.environ.get("GIT_WORK_TREE"),
+        )
+        if verdict is Containment.IN:
+            worst = verdict
+        elif verdict is Containment.UNCLEAR and worst is Containment.OUT:
+            worst, reason = verdict, unclear_reason()
+    return worst, reason
+
+
+def hook_capture_allowed(event: str, cwd: Path | None) -> bool:
+    """False, after one line and one count, unless the work is shown to be outside
+    the restricted tree. The first statement of every capture handler; never raises."""
+    try:
+        verdict, reason = _hook_verdict(cwd)
+    except Exception as exc:  # unproven is restricted
+        verdict, reason = Containment.UNCLEAR, type(exc).__name__
+    if verdict is Containment.OUT:
+        return True
+    if verdict is Containment.IN:
+        line, outcome = "restricted tree, skipped", "skipped"
+    else:
+        line, outcome = f"restricted tree check unclear, skipped ({reason})", "unclear"
+    print(f"[axon] git hook: {line}", file=sys.stderr)
+    record_privacy_skip(event, outcome)
+    return False
+
+
 async def on_commit(
     *,
     store: SessionStore | None = None,
@@ -62,6 +131,8 @@ async def on_commit(
 
     Returns the decision id, or None when the commit carries no decision signal.
     """
+    if not hook_capture_allowed("git_commit", cwd):
+        return None
     root = _repo_root(cwd)
     message = _git(["log", "-1", "--pretty=%B"], root)
     signal = detect(message)
@@ -150,6 +221,8 @@ async def _scan_pulled_range(
     pull may contain dozens of mechanical commits and capturing them all
     would be noise.
     """
+    if not hook_capture_allowed("git_post_merge", cwd):
+        return
     root = _repo_root(cwd)
     repo = repo_identity(root)
     try:
@@ -239,6 +312,10 @@ def main(argv: list[str] | None = None) -> int:
     event = argv[0]
     if _refused():
         return 0
+    # the hook's stderr is shown: only AXON's own lines may reach it, no log record
+    axon_logger = logging.getLogger("axon")
+    if not any(isinstance(h, logging.NullHandler) for h in axon_logger.handlers):
+        axon_logger.addHandler(logging.NullHandler())
     try:
         asyncio.run(_HANDLERS[event]())
     except Exception as exc:  # top-level guard — never block git

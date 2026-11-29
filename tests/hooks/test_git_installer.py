@@ -29,7 +29,7 @@ def test_install_creates_executable_hooks(repo: Path) -> None:
     for hook_name, event in HOOKS.items():
         target = repo / ".git" / "hooks" / hook_name
         assert target.exists()
-        assert f"git_event {event}" in target.read_text()
+        assert f"git_event {event} || true\n" in target.read_text()
         # Windows has no POSIX executable bit; git runs the hook via the shell
         # regardless, so only assert the bit where it is meaningful.
         if os.name != "nt":

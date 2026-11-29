@@ -47,10 +47,10 @@ def _claude_line(uuid: str, role: str, content, **extra) -> str:
     ) + "\n"
 
 
-def _codex_lines() -> str:
+def _codex_lines(cwd: str = "/nonexistent/proj") -> str:
     lines = [
         {"type": "session_meta", "timestamp": "2026-10-01T10:00:00Z",
-         "payload": {"id": "cx-1", "session_id": "cx-root", "cwd": "/nonexistent/proj"}},
+         "payload": {"id": "cx-1", "session_id": "cx-root", "cwd": cwd}},
         {"type": "response_item", "timestamp": "2026-10-01T10:00:01Z",
          "payload": {"type": "message", "role": "user",
                      "content": [{"type": "input_text", "text": "<environment_context>x"}]}},
@@ -206,6 +206,13 @@ async def test_a_claude_line_with_null_content_still_has_role_text_and_injected(
     assert content == {"role": "user", "text": "", "injected": False}
 
 
+def _outside(tmp_path: Path) -> str:
+    """An opening folder that alone is not restricted, so the later line decides."""
+    opening = str(tmp_path / "mine")
+    assert importer.is_restricted(opening) is False
+    return opening
+
+
 async def test_a_rollout_that_moves_into_the_restricted_tree_is_skipped(
     repo, tmp_path: Path, monkeypatch
 ):
@@ -214,7 +221,7 @@ async def test_a_rollout_that_moves_into_the_restricted_tree_is_skipped(
     monkeypatch.setattr(importer, "RESTRICTED_ROOT", restricted)
     path = tmp_path / "r.jsonl"
     path.write_text(
-        _codex_lines()
+        _codex_lines(_outside(tmp_path))
         + json.dumps({"type": "turn_context", "payload": {"cwd": str(restricted)}}) + "\n"
     )
     res = await import_transcript(path, repo)
@@ -231,7 +238,7 @@ async def test_a_dotted_path_into_the_restricted_tree_is_still_skipped(
     monkeypatch.setattr(importer, "RESTRICTED_ROOT", restricted)
     path = tmp_path / "r.jsonl"
     path.write_text(
-        _codex_lines()
+        _codex_lines(_outside(tmp_path))
         + json.dumps({"type": "turn_context",
                       "payload": {"cwd": str(tmp_path / "other" / ".." / "client-a")}}) + "\n"
     )
@@ -249,7 +256,8 @@ async def test_a_unicode_escaped_or_symlinked_restricted_cwd_is_still_skipped(
     for cwd_json in (f'"{escaped}"', json.dumps(str(tmp_path / "alias"))):
         path = tmp_path / "r.jsonl"
         path.write_text(
-            _codex_lines() + '{"type": "turn_context", "payload": {"cwd": ' + cwd_json + "}}\n"
+            _codex_lines(_outside(tmp_path))
+            + '{"type": "turn_context", "payload": {"cwd": ' + cwd_json + "}}\n"
         )
         assert (await import_transcript(path, repo)).skipped == "restricted cwd", cwd_json
 
@@ -268,7 +276,7 @@ async def test_an_escaped_cwd_key_into_the_restricted_tree_is_still_skipped(
     monkeypatch.setattr(importer, "RESTRICTED_ROOT", restricted)
     path = tmp_path / "r.jsonl"
     path.write_text(
-        _codex_lines()
+        _codex_lines(_outside(tmp_path))
         + '{"type": "turn_context", "payload": {"c\\u0077d": ' + json.dumps(str(restricted))
         + "}}\n"
     )
@@ -347,6 +355,7 @@ def test_an_empty_variable_falls_back_to_the_identity_gate(
     _reload_importer_afterwards, _identity_declared, monkeypatch, tmp_path
 ):
     monkeypatch.setenv("AXON_RESTRICTED_ROOT", "")
+    monkeypatch.setenv("HOME", str(tmp_path))
     importlib.reload(importer)
     (tmp_path / "employer").mkdir()
     _declare_root(_identity_declared, tmp_path / "employer")
