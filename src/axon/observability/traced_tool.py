@@ -308,7 +308,7 @@ def traced_tool(
             )
 
             # before the first record: a call in the tree leaves no path in it
-            tree = mcp_write_verdict(bound) if risk != "read" else Containment.OUT
+            tree = mcp_write_verdict(bound)
             if tree is not Containment.OUT:
                 arg_payload = _redact_locations(arg_payload)
 
@@ -320,7 +320,7 @@ def traced_tool(
             if risk != "read":
                 policy = _resolve_policy()
                 policy_decision = policy.decide_tool_action(
-                    risk=risk, ctx=ctx_str, tree=tree
+                    risk=risk, ctx=ctx_str
                 )
                 recorder.append_policy_decision(policy_decision)
                 if not policy_decision.allowed:
