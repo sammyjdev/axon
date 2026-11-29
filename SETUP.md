@@ -48,11 +48,24 @@ embedding provider (dec-138). The optional vault hook is the only LLM call left.
      -- ~/.local/bin/axon serve
    ```
 
+   Claude Code passes the project root to the server (CLAUDE_PROJECT_DIR); for other clients set AXON_SESSION_ROOT to the session's project directory, or MCP writes are refused while a restricted root is set.
+
 4. Declare the machine, then onboard each repo where decisions should be
    captured, and check. AXON captures nothing until this has run once on the machine.
 
    ```bash
    axon bootstrap --identity --restricted-root <dir or none> --work-projects <names or none>
+   ```
+
+   Work that runs under the restricted root is not captured: git hooks skip, axon note and axon adr add refuse, MCP write tools are denied (DENY_RESTRICTED_TREE_WRITE), and conversations, activity run and activity import are skipped. Rerun axon install-hooks in each repo so the hooks show this.
+
+   Conversations are checked only by where they ran (the recorded folders and their git repository), never by which files were opened: a session started outside the restricted root, or in a folder that contains it, that reads or edits files inside is stored. Do that work in a session started inside the restricted root.
+
+   Old conversations are judged by today's folders and settings, and axon activity backfill has no date filter: take such files out before running it, and do not resume them.
+
+   AXON also refuses when it cannot prove a location is outside it: another disk or mount, a mount below the restricted root or your work, a filesystem other than ext, XFS, Btrfs, tmpfs or overlay, or a name differing only in letter case. There is no override.
+
+   ```bash
    axon init /path/to/repo
    axon health
    ```
