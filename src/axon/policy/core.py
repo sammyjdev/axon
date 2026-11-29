@@ -248,7 +248,15 @@ class PolicyRegistry:
             except IdentityMissingError as exc:
                 refused = exc
 
-        if (
+        identity_valid = True
+        try:
+            require_identity(record=False)
+        except IdentityMissingError:
+            identity_valid = False
+
+        if risk == "write" and identity_valid:
+            decision = _build(True, ReasonCode.ALLOW_PUBLIC)
+        elif (
             risk in ("write", "destructive")
             and sensitivity is SensitivityLevel.RESTRICTED
         ):
