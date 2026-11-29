@@ -50,6 +50,10 @@ Work that runs under the restricted root is not captured: git hooks skip, axon n
 
 If a git repository contains the restricted root (in its main folder or in a worktree), its git hooks capture nothing at all: every commit, pull and rebase is skipped, from any folder or linked worktree, except in the two cases named in the next paragraph. A separate clone kept elsewhere is another repository and is captured.
 
+Commits can still be captured in two setups: a repository made with --separate-git-dir whose main folder holds the restricted root, used from another folder with --git-dir or GIT_DIR; and a worktree moved with mv, not git worktree move, so that it now holds the restricted root. In the second, commits made in the repository's other folders are captured until git worktree repair, run with the new path, records the move; run it before git prunes the old record (git gc does so after 3 months by default), because after that the repair fails and those commits are still captured. Git hooks need git 2.36 or later: on an older git with a restricted root set, every hook capture on the machine is skipped as unclear.
+
+A commit made inside the restricted root can also still be captured after git carries it to a repository outside, by pull, merge, rebase or cherry-pick: for example when a clone kept elsewhere pulls it, or when a branch committed in a worktree kept inside the root is merged in an outside folder. Hooks judge where they run, not where a commit was first made.
+
 Conversations are checked only by where they ran (the recorded folders and their git repository), never by which files were opened: a session started outside the restricted root, or in a folder that contains it, that reads or edits files inside is stored. Do that work in a session started inside the restricted root.
 
 Old conversations are judged by today's folders and settings, and axon activity backfill has no date filter: take such files out before running it, and do not resume them.
