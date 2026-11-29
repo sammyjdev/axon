@@ -85,7 +85,12 @@ jobs:
       - name: install project + dev and http extras
         run: pip install -e ".[dev,http]"
       - name: pytest (whole suite)
-        run: python3 -m pytest -q
+        # C29 of F0.4b runs in mount-containment-native, which allows its namespace.
+        run: >-
+          python3 -m pytest -q
+          --deselect tests/identity/test_mount_containment_linux.py::test_bind_alias_denies_each_surface
+          --deselect tests/identity/test_mount_containment_linux.py::test_nested_alias_and_reverse_root
+          --deselect tests/identity/test_mount_containment_linux.py::test_disjoint_same_mount_control
 
   # F0.4b C29: the bind-mount tests need a user namespace, which Ubuntu's AppArmor
   # restriction refuses. The profile below is the only privileged step: it is
@@ -127,6 +132,25 @@ jobs:
           findmnt -T "$RUNNER_TEMP"
           findmnt -T "${TMPDIR:-/tmp}"
           findmnt -T "$GITHUB_WORKSPACE"
+      - name: pytest (bind mounts in a private namespace)
+        run: >-
+          python3 -m pytest -v -rs --junitxml "$RUNNER_TEMP/mount.xml"
+          tests/identity/test_mount_containment_linux.py::test_bind_alias_denies_each_surface
+          tests/identity/test_mount_containment_linux.py::test_nested_alias_and_reverse_root
+          tests/identity/test_mount_containment_linux.py::test_disjoint_same_mount_control
+      # pytest exits 0 on a skip, so the counts are read from its report.
+      - name: require exactly 3 tests, 0 failures, 0 errors, 0 skipped
+        run: |
+          python3 - "$RUNNER_TEMP/mount.xml" <<'CHECK'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          required = {"tests": 3, "failures": 0, "errors": 0, "skipped": 0}
+          suites = list(ET.parse(sys.argv[1]).getroot().iter("testsuite"))
+          found = {name: sum(int(s.get(name, -1)) for s in suites) for name in required}
+          print(found)
+          sys.exit(found != required)
+          CHECK
 
   audit:
     name: pip-audit
