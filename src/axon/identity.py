@@ -453,7 +453,7 @@ def _workspace(location: str | Path, base: str | Path | None) -> Containment:
                 return Containment.IN
     if unclear is not None:
         raise Unproven(unclear)
-    return Containment.IN
+    return Containment.OUT
 
 
 def workspace_verdict(location: str | Path, *, base: str | Path | None = None) -> Containment:

@@ -1471,7 +1471,7 @@ def seed_lessons(
         try:
             # not the traced tool: this seeds AXON's own corpus, and no MCP session
             # root exists here for the write gate to judge
-            results = await seed_corpus(corpus, server.axon_record_lesson, store=store)
+            results = await seed_corpus(corpus, server._record_lesson_impl, store=store)
             for line in results:
                 typer.echo(line)
         finally:
