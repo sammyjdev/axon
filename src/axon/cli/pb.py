@@ -324,6 +324,29 @@ def require_identity_or_exit() -> None:
         raise typer.Exit(1) from None
 
 
+def _refuse_under_tree(command: str) -> None:
+    """Exit 1, after one line and one count, unless the cwd is shown to be outside
+    the restricted tree. Runs before any prompt or store call."""
+    from axon.store.privacy_skips import record_privacy_skip
+
+    where = ""
+    try:
+        where = os.getcwd()
+        verdict = capture_identity.workspace_verdict(where)
+        reason = capture_identity.unclear_reason()
+    except Exception as exc:  # unproven is restricted
+        verdict, reason = capture_identity.Containment.UNCLEAR, type(exc).__name__
+    if verdict is capture_identity.Containment.OUT:
+        return
+    if verdict is capture_identity.Containment.IN:
+        why, outcome = f"refused in {where}", "refused"
+    else:
+        why, outcome = f"refused (location unclear: {reason})", "unclear"
+    typer.echo(f"restricted tree: axon {command} {why}; nothing saved", err=True)
+    record_privacy_skip(f"cli_{command.replace(' ', '_')}", outcome)
+    raise typer.Exit(1)
+
+
 def _hook_refused(cwd: str | None = None) -> bool:
     """True after reporting a refusal: a hook says it once and exits 0."""
     try:
@@ -819,7 +842,12 @@ def session_note(
     text: Annotated[str, typer.Argument(help="Texto da nota")],
 ) -> None:
     """Adiciona uma nota livre à sessão atual."""
+    _save_note(text, "session note")
+
+
+def _save_note(text: str, command_name: str) -> None:
     require_identity_or_exit()
+    _refuse_under_tree(command_name)
     from axon.core.repo_identity import repo_identity
     from axon.store.session_store import SessionNote, SessionStore
 
@@ -866,7 +894,7 @@ def note(
     text: Annotated[str, typer.Argument(help="Texto da nota livre de sessão")],
 ) -> None:
     """Alias para axon session note."""
-    session_note(text)
+    _save_note(text, "note")
 
 
 async def _save_session_memory_with_spool(
@@ -948,6 +976,9 @@ def session_save(
             if _skip_restricted("session-save", transcript_path, cwd):
                 return
             turns = parse_transcript_turns(transcript_path)
+            # again: the session may have entered the tree since the first look
+            if _skip_restricted("session-save", transcript_path, cwd):
+                return
 
         if len(turns) < 2:
             typer.echo(f"[axon] Sessão muito curta ({len(turns)} turns), skip.", err=True)
@@ -1019,6 +1050,7 @@ def adr_add(
 ) -> None:
     """Adiciona um ADR. Abre editor se --title não informado."""
     require_identity_or_exit()
+    _refuse_under_tree("adr add")
     import datetime
 
     from axon.store.session_store import ADR, SessionStore
@@ -1180,6 +1212,9 @@ def compact_hook() -> None:
         summary = last_compact_summary(transcript_path)
         if not summary:
             typer.echo("[axon] compact-hook: sem compact summary, skip.", err=True)
+            return
+        # again: the session may have entered the tree since the first look
+        if _skip_restricted("compact-hook", transcript_path, cwd):
             return
         project = repo_identity(cwd)
         token = current_hook_session_id.set(normalize_session_id(payload.get("session_id")))
@@ -1434,7 +1469,9 @@ def seed_lessons(
         store = server._get_lesson_store()
         await store.init()
         try:
-            results = await seed_corpus(corpus, server.axon_record_lesson, store=store)
+            # not the traced tool: this seeds AXON's own corpus, and no MCP session
+            # root exists here for the write gate to judge
+            results = await seed_corpus(corpus, server._record_lesson_impl, store=store)
             for line in results:
                 typer.echo(line)
         finally:
@@ -1523,7 +1560,9 @@ def setup() -> None:
 def activity_run(
     harness: Annotated[str, typer.Option("--harness")],
     model: Annotated[str, typer.Option("--model")] = "Gemini 3.1 Pro (High)",
-    workspace: Annotated[Path, typer.Option("--workspace")] = Path.cwd(),
+    workspace: Annotated[
+        Path | None, typer.Option("--workspace", help="Default: the current directory")
+    ] = None,
     prompt: Annotated[list[str], typer.Argument()] = None,
 ) -> None:
     """Run one explicit AGY invocation and store its captured activity."""
@@ -1539,7 +1578,12 @@ def activity_run(
 
     # Same gate as the Claude Code and Codex importers: nothing from the
     # restricted tree is run or stored.
-    if is_restricted(str(workspace)):
+    try:
+        workspace = workspace or Path.cwd()
+        restricted = is_restricted(str(workspace))
+    except OSError:  # no current directory to judge
+        restricted = True
+    if restricted:
         typer.echo(json.dumps({"skipped": "restricted cwd"}))
         return
 
