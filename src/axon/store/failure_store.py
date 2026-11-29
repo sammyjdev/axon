@@ -121,7 +121,7 @@ class FailureStore:
         )
 
     def _tag_pattern(self, tag: str) -> str:
-        return f'%{tag}%'
+        return f'%"{tag}"%'
 
     async def close(self) -> None:
         """No-op: connections are opened and closed per call."""
