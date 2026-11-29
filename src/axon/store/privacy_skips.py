@@ -37,8 +37,10 @@ def read_privacy_skips() -> dict | None:
         isinstance(counts, dict)
         and data.get("version") == 1
         and isinstance(data.get("last_at"), str)
-        and data.get("last_event") in EVENTS
-        and data.get("last_outcome") in OUTCOMES
+        and isinstance(data.get("last_event"), str)
+        and data["last_event"] in EVENTS
+        and isinstance(data.get("last_outcome"), str)
+        and data["last_outcome"] in OUTCOMES
         and counts.keys() <= EVENTS
         and all(
             isinstance(by_outcome, dict)

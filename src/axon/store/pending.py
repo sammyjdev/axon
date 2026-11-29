@@ -100,7 +100,9 @@ def _warnings_log() -> Path:
     return data_root() / "capture-warnings.jsonl"
 
 
-def _run_git(parent: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def clean_git_env() -> dict[str, str]:
+    """The environment for a git question about one folder: nothing inherited may
+    point git at another repository or config."""
     env = {
         k: v
         for k, v in os.environ.items()
@@ -108,7 +110,14 @@ def _run_git(parent: Path, *args: str) -> subprocess.CompletedProcess[str]:
         and not k.startswith(_GIT_CONFIG_PREFIXES)
     }
     env["LC_ALL"] = "C"  # "not a git repository" is matched in English
+    return env
+
+
+def _run_git(parent: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    env = clean_git_env()
     try:
+        # S603: argv list, no shell; the arguments are AXON's own and one folder
+        # S607: git is looked up on PATH because its location differs per machine
         return subprocess.run(  # noqa: S603
             ["git", "-C", str(parent), *args],  # noqa: S607
             cwd=None,

@@ -70,8 +70,9 @@ def _default_store() -> SessionStore:
     return SessionStore(db_path=load_runtime_config().data_root / "axon.db")
 
 
-# git exports these to a hook when they were given to it; each is a location too.
-_INHERITED_LOCATIONS = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")
+# git exports these to a hook; each is a location too. GIT_PREFIX is the folder the
+# command was run in, relative to the top level, where git moves the hook's cwd.
+_INHERITED_LOCATIONS = ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_PREFIX")
 
 
 def _hook_verdict(cwd: Path | None) -> tuple[Containment, str]:

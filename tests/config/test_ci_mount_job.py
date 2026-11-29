@@ -24,6 +24,21 @@ _IDS = {
 _ID = re.compile(re.escape(_MODULE) + r"::\w+")
 _WHOLE_SUITE = re.compile(r"python3? -m pytest(?! tests/)")
 _WHERE = ("if", "continue-on-error", "needs")
+_ACTIONS = ["actions/checkout@v4", "actions/setup-python@v5"]
+# The only privileged step, pinned whole: a change to it needs a change here.
+_SETUP_RUN = """\
+find /etc/apparmor.d -iname '*unshare*'
+cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns
+cat > "$RUNNER_TEMP/unshare.apparmor" <<'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile unshare /usr/bin/unshare flags=(unconfined) {
+  userns,
+}
+PROFILE
+sudo apparmor_parser --replace "$RUNNER_TEMP/unshare.apparmor"
+"""
 
 
 def problems(workflow: dict[Any, Any]) -> list[str]:
@@ -50,10 +65,18 @@ def problems(workflow: dict[Any, Any]) -> list[str]:
     for run in runs:
         require("||" not in run and "set +e" not in run, f"a step hides a failure: {run}")
     require(
-        sum("sudo" in run for run in runs) == 1
-        and all("apparmor_parser" in run for run in runs if "sudo" in run)
-        and sum(run.count("sudo") for run in runs) == 1,
-        "sudo is not exactly one profile load in the setup step",
+        [run for run in runs if "sudo" in run] == [_SETUP_RUN],
+        "the only step with sudo is not the pinned profile load",
+    )
+    require("container" not in job, "the job runs in a container")
+    require(
+        "defaults" not in job and "defaults" not in workflow
+        and not any("shell" in step for step in steps),
+        "the default shell, which stops on an error, is replaced",
+    )
+    require(
+        [step["uses"] for step in steps if "uses" in step] == _ACTIONS,
+        "the job runs another action than checkout and setup-python",
     )
     checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
     require(
@@ -76,6 +99,11 @@ def problems(workflow: dict[Any, Any]) -> list[str]:
     # `on` is a boolean to YAML 1.1
     triggers = workflow.get("on", workflow.get(True)) or {}
     require("pull_request" in triggers, "the workflow does not run on pull requests")
+    pull_request = triggers.get("pull_request") if isinstance(triggers, dict) else None
+    require(
+        not {"branches", "branches-ignore", "types"} & set(pull_request or {}),
+        "pull requests are filtered by branch or type",
+    )
     for options in triggers.values() if isinstance(triggers, dict) else ():
         require(
             not {"paths", "paths-ignore"} & set(options or {}), "a trigger has a path filter"
@@ -140,6 +168,17 @@ def test_each_weakening_is_seen():
         lambda w: job(w)["steps"].pop(),
         lambda w: w.setdefault("on", {}).update(pull_request={"paths": ["src/**"]}),
         full_suite,
+        edit("apparmor_parser", "sudo apparmor_parser", "sudo sh -c 'true'; apparmor_parser"),
+        edit("apparmor_parser", "userns,", "userns,\n  capability,"),
+        edit("apparmor_parser", "/usr/bin/unshare flags", "/usr/bin/** flags"),
+        lambda w: step(w, "-m pytest").update({"shell": "bash {0}"}),
+        lambda w: w.update(defaults={"run": {"shell": "bash {0}"}}),
+        lambda w: job(w).update(defaults={"run": {"shell": "bash {0}"}}),
+        lambda w: job(w).update(container="ubuntu:26.04"),
+        lambda w: job(w)["steps"].insert(0, {"uses": "someone/action@v1"}),
+        lambda w: w["on"].update(pull_request={"branches": ["master"]}),
+        lambda w: w["on"].update(pull_request={"branches-ignore": ["dev/**"]}),
+        lambda w: w["on"].update(pull_request={"types": ["opened"]}),
     ]
     for index, weaken in enumerate(weakenings):
         workflow = _load()

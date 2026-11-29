@@ -10,7 +10,6 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from functools import wraps
-from pathlib import Path
 from typing import Any, Literal
 
 from axon import identity
@@ -98,7 +97,8 @@ def current_trace_recorder() -> TraceRecorder | None:
 
 
 def _sha8(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
+    # a path from a client may hold a lone surrogate: hashing it must not fail
+    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()[:8]
 
 
 def _summarize_args(bound: inspect.BoundArguments) -> TracePayload:
@@ -194,7 +194,7 @@ def _place_verdict(place: str) -> Containment:
 
 def _repo_verdicts(bound: inspect.BoundArguments | None, bases: list[str]) -> list[Containment]:
     """Each path-like `repo` the call names, read as `_resolve_repo` reads it."""
-    from axon.mcp.server import _is_path_like
+    from axon.mcp.server import _repo_place
 
     arguments = bound.arguments if bound is not None else {}
     values = [arguments.get("repo")]
@@ -203,10 +203,8 @@ def _repo_verdicts(bound: inspect.BoundArguments | None, bases: list[str]) -> li
         values.append(payload.get("repo"))
     verdicts = []
     for value in values:
-        if value is None:
-            continue
-        place = value if isinstance(value, Path) else str(value).strip()
-        if isinstance(place, Path) or (place and _is_path_like(place)):
+        place = _repo_place(value)
+        if place is not None:
             verdicts += [identity.workspace_verdict(place, base=base) for base in bases]
     return verdicts
 

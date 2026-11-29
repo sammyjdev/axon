@@ -63,34 +63,89 @@ def _first_statement(function: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.st
     return body[1] if ast.get_docstring(function) is not None and len(body) > 1 else body[0]
 
 
-def unchecked_capture(source: str, handlers: set[str]) -> set[str]:
-    """Functions reachable from `handlers` that write a capture outside the shared check."""
-    functions = {n.name: n for n in ast.parse(source).body if isinstance(n, _FUNCTIONS)}
+def _definitions(sources: dict[str, str]) -> dict[str, list[tuple[ast.AST, dict[str, str]]]]:
+    """Every function of every module by name, with that module's import aliases.
 
-    def checked(name: str) -> bool:
-        return "hook_capture_allowed" in _called(_first_statement(functions[name]))
-
-    found, seen, queue = set(), set(), list(handlers)
-    while queue:
-        name = queue.pop()
-        if name in seen or name not in functions or checked(name):
-            continue  # whatever a checked function calls is behind its check
-        seen.add(name)
-        calls = _called(functions[name])
-        if calls & _WRITERS:
-            found.add(name)
-        queue.extend(calls)
+    A class name stands for its `__init__`.
+    """
+    found: dict[str, list[tuple[ast.AST, dict[str, str]]]] = {}
+    for source in sources.values():
+        tree = ast.parse(source)
+        aliases = {
+            alias.asname: alias.name
+            for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+            for alias in node.names if alias.asname
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, _FUNCTIONS):
+                found.setdefault(node.name, []).append((node, aliases))
+            elif isinstance(node, ast.ClassDef):
+                for child in node.body:
+                    if isinstance(child, _FUNCTIONS) and child.name == "__init__":
+                        found.setdefault(node.name, []).append((child, aliases))
     return found
 
 
+def unchecked_capture(sources: dict[str, str], handlers: set[str]) -> set[str]:
+    """Functions reachable from `handlers` that write a capture outside the shared check.
+
+    Calls are followed by name into every module, so a name shared by two functions
+    follows both. A handler that no module defines is reported too.
+    """
+    functions = _definitions(sources)
+    found = handlers - functions.keys()
+    seen, queue = set(), list(handlers)
+    while queue:
+        name = queue.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for node, aliases in functions.get(name, ()):
+            if "hook_capture_allowed" in _called(_first_statement(node)):
+                continue  # whatever a checked function calls is behind its check
+            calls = {aliases.get(call, call) for call in _called(node)}
+            if calls & _WRITERS:
+                found.add(name)
+            queue.extend(calls - _WRITERS)  # a writer is judged at its caller
+    return found
+
+
+def _handlers() -> set[str]:
+    return {handler.__name__ for handler in git_event._HANDLERS.values()}
+
+
 def test_handlers_call_the_shared_check():
-    source = _sources()["hooks/git_event.py"]
-    handlers = {handler.__name__ for handler in git_event._HANDLERS.values()}
+    sources = _sources()
 
-    assert unchecked_capture(source, handlers) == set()
+    assert unchecked_capture(sources, _handlers()) == set()
 
-    planted = source + "\nasync def on_new(*, store):\n    await store.add_decision(1)\n"
-    assert unchecked_capture(planted, handlers | {"on_new"}) == {"on_new"}
+    sources["hooks/git_event.py"] += (
+        "\nasync def on_new(*, store):\n    await store.add_decision(1)\n"
+    )
+    assert unchecked_capture(sources, _handlers() | {"on_new"}) == {"on_new"}
+
+
+_WRITES = "async def record_elsewhere(store):\n    await store.add_decision(1)\n"
+
+
+@pytest.mark.parametrize("case", ["handler elsewhere", "helper elsewhere", "aliased", "unknown"])
+def test_the_inventory_follows_every_module(case: str):
+    sources, handlers = _sources(), _handlers()
+    if case != "unknown":
+        sources["planted.py"] = _WRITES
+    if case in ("handler elsewhere", "unknown"):
+        handlers |= {"record_elsewhere"}
+    else:
+        called = "record_elsewhere"
+        if case == "aliased":
+            called = "other_name"
+            sources["hooks/git_event.py"] += (
+                "\nfrom axon.planted import record_elsewhere as other_name\n"
+            )
+        sources["hooks/git_event.py"] += f"\nasync def on_new():\n    await {called}(None)\n"
+        handlers |= {"on_new"}
+
+    assert unchecked_capture(sources, handlers) == {"record_elsewhere"}
 
 
 def outside_references(sources: dict[str, str]) -> set[str]:

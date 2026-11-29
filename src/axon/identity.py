@@ -378,16 +378,12 @@ _GIT_TIMEOUT_S = 5
 
 def _git_location(target: str, question: str) -> str | None:
     """git's answer about `target`, None when it is in no repository, else Unproven."""
-    from axon.store.pending import _GIT_CONFIG_PREFIXES, _GIT_CONFIG_VARS, _GIT_LOCATION_VARS
+    from axon.store.pending import clean_git_env
 
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in _GIT_LOCATION_VARS + _GIT_CONFIG_VARS
-        and not k.startswith(_GIT_CONFIG_PREFIXES)
-    }
-    env["LC_ALL"] = "C"  # "not a git repository" is matched in English
+    env = clean_git_env()
     try:
+        # S603: argv list, no shell; `question` is one of two fixed rev-parse options
+        # S607: git is looked up on PATH because its location differs per machine
         done = subprocess.run(  # noqa: S603
             ["git", "-C", target, "rev-parse", question],  # noqa: S607
             stdin=subprocess.DEVNULL,

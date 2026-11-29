@@ -254,6 +254,17 @@ def _is_path_like(val: str) -> bool:
     )
 
 
+def _repo_place(repo: object) -> str | Path | None:
+    """The folder a `repo` argument names, None for no value or a bare name.
+
+    The write gate judges this same value, so the two cannot drift apart.
+    """
+    if repo is None or isinstance(repo, Path):
+        return repo
+    val = str(repo).strip()
+    return val if val and _is_path_like(val) else None
+
+
 @overload
 def _resolve_repo(repo: str | Path | None = None, *, allow_none: Literal[False] = False) -> str: ...
 @overload
@@ -268,15 +279,12 @@ def _resolve_repo(
     are resolved via repo_identity.
     None falls back to _detect_repo() unless allow_none=True.
     """
-    if repo is None:
-        return None if allow_none else _detect_repo()
-    if isinstance(repo, Path):
-        return repo_identity(repo.resolve())
-    val = str(repo).strip()
+    place = _repo_place(repo)
+    if place is not None:
+        return repo_identity(Path(place).resolve())
+    val = "" if repo is None else str(repo).strip()
     if not val:
         return None if allow_none else _detect_repo()
-    if _is_path_like(val):
-        return repo_identity(Path(val).resolve())
     return val
 
 

@@ -198,11 +198,13 @@ Red: the appended turn is stored.
 | 46297545503 | 7df8faa | tests only | native: 2 failed on assertions, 1 passed; full suite: 348 failed, 1949 passed, 3 skipped, 3 deselected |
 | 46298014863 | 50ff82e | first implementation | native: 3 passed; full suite: 4 failed (one product fault, two wrong patches in tests) |
 | 46298549306 | aade72f | deliberate breaks, reverted in the next commit | native: 3 failed; full suite: 183 failed |
+| 46301744220 | 45036b3 | fix round 1, tests only | full suite: 8 failed, 2301 passed, 3 skipped, 3 deselected; py3.11 and py3.12: 2 failed, 233 passed; native: 3 passed |
 
 - Every criterion but the guards was red on 7df8faa. The guards C6, C13, the outside cases of C32 and the control of C29 passed there and failed on aade72f; C7 (b) and (c) carry a planted module as their break. The 6 `outside` / `client name` cases of C10 were already red on 7df8faa (`assert 0 == 1`), on the in-tree half each appends: their outside assertions passed there and failed on aade72f. The C13 break on aade72f is half of the plan's: it computes the verdict for read tools but does not run policy step 3 for them.
 - C1 and most of C18, C24 (a)-(e) and (h) are red by the missing function, as the plan states; C28 and C30 fail on behaviour (`is_restricted` is False), except `test_none_reads_no_mount_evidence` and the `OUT` and `IN` rows, which are red by the missing function.
 - Contract test against the workflow of efe0d7f1 (local run): 2 failed, the first naming the missing job.
 - C17: every count was 0 at efe0d7f1.
+- Fix round 1, run 46301744220: C34 `commit` and `post-merge` captured silently (empty stderr); the two new `_CORRUPT` rows raised `TypeError`; `clean_git_env` and `_repo_place` did not exist; the lone surrogate raised `UnicodeEncodeError`. The outside cases of C34 passed (guard). The former inventory and job contract, run locally on the new planted cases, saw none of them.
 - Tests changed after their red: `test_note_refused_under_tree` no longer wants an empty stdout (`axon session` prints its own line); the C13, C15 and C25 tests patched the decorator instead of its module, so their red was taken again on aade72f.
 
 ## Fix round 1
@@ -249,5 +251,5 @@ Review 6104408984 (Rita F1-F6), Vera's final acceptance of 30d40b6 and Ines's jo
 
 - **Settled mid-build:** four differences from the plan's text: `..` after a link is also judged as the kernel reads it; the hook's git calls drop stderr and its logger sits under `axon`; `activity run` reads the default workspace at call time; any allowlisted value holding `/` is hashed on a call that is not `OUT`
 - **Dispatched:** none
-- **Boundary:** C1-C22, C24, C25, C28-C33 closed at the pull request's head
+- **Boundary:** C1-C22, C24, C25, C28-C34 closed at the pull request's head
 - **Abandoned:** none

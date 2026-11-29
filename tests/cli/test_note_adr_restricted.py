@@ -53,7 +53,9 @@ def test_note_refused_under_tree(name, where, tree, monkeypatch, no_store):
 
     assert result.exit_code == 1, result.output
     assert result.stderr == f"restricted tree: axon {name} refused in {cwd}; nothing saved\n"
-    assert "salva" not in result.stdout
+    # `session note` runs the `session` callback first, which prints its own line
+    session = "Nenhuma sess\u00e3o ativa. Use: axon session --ctx <contexto>\n"
+    assert result.stdout == ("" if name == "note" else session)
     assert refusals_bytes() is None
     assert skip_counts() == {_event(name): {"refused": 1}}
 
