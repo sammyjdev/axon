@@ -110,7 +110,7 @@ jobs:
       - name: allow user namespaces for unshare
         run: |
           find /etc/apparmor.d -iname '*unshare*'
-          find /proc/sys/kernel -name 'apparmor_restrict*' -print -exec cat {} +
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns
           cat > "$RUNNER_TEMP/unshare.apparmor" <<'PROFILE'
           abi <abi/4.0>,
           include <tunables/global>
