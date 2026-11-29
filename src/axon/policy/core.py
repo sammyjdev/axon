@@ -239,27 +239,24 @@ class PolicyRegistry:
             )
 
         refused = None
-        if (
-            risk in ("write", "destructive")
-            and sensitivity is not SensitivityLevel.RESTRICTED
-        ):
+        if risk in ("write", "destructive"):
             try:
                 require_identity()
             except IdentityMissingError as exc:
                 refused = exc
 
-        if (
-            risk in ("write", "destructive")
-            and sensitivity is SensitivityLevel.RESTRICTED
-        ):
-            decision = _build(False, ReasonCode.DENY_RESTRICTED_TOOL_WRITE)
-        elif refused is not None:
+        if refused is not None:
             decision = _build(
                 False,
                 ReasonCode.DENY_IDENTITY_MISSING,
                 message=str(refused),
                 identity_code=refused.code,
             )
+        elif (
+            risk in ("write", "destructive")
+            and sensitivity is SensitivityLevel.RESTRICTED
+        ):
+            decision = _build(False, ReasonCode.DENY_RESTRICTED_TOOL_WRITE)
         elif risk == "destructive" and not _env_truthy("AXON_ALLOW_DESTRUCTIVE"):
             decision = _build(False, ReasonCode.DENY_DESTRUCTIVE_NO_CONSENT)
         else:
