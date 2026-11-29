@@ -199,6 +199,8 @@ Postgres full-text search. Measured on 2026-10-15 over the 41 real lessons:
 | English task queries, expected lesson first | 15 of 20 | 19 of 20 |
 | Portuguese queries, expected lesson in the top 5 | 3 of 5 | 5 of 5 |
 
+Note: these figures are kept as measured on 2026-10-15. The original set (the 41 lessons, the 41 trigger queries, the 20 English task queries and the 5 Portuguese queries) was not preserved, so they cannot be reproduced today. The English trigger and task full-text figures will be re-measured on a rebuilt set in F1.1 (embedded storage, #217); pgvector was retired in dec-138 and the Portuguese queries wait for F1.4.
+
 The `embeddings` table held 578 MB of a 610 MB database. dec-138 removes it, and
 with it the need for a provider key and a pgvector image.
 
