@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 import asyncpg
 from pydantic import BaseModel, Field
 
+from axon.identity import require_identity
+
 _DDL = """
 CREATE TABLE IF NOT EXISTS outcome_record (
     id          bigserial PRIMARY KEY,
@@ -46,6 +48,7 @@ class OutcomeStore:
             await con.close()
 
     async def save_outcome(self, outcome: OutcomeRecord) -> int:
+        require_identity(record=False)
         con = await asyncpg.connect(self._dsn)
         try:
             return await con.fetchval(

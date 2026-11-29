@@ -20,6 +20,8 @@ from pathlib import Path
 
 import typer
 
+from axon.identity import IdentityMissingError, displayed_identity_path, load_identity
+
 
 def _is_loopback(host: str) -> bool:
     if host == "localhost":
@@ -137,6 +139,10 @@ def init(
         raise typer.Exit(1) from exc
     ensure_axon_gitignored(repo_path)
     typer.echo(f"hooks installed: {', '.join(installed) or 'none'}")
+    try:
+        load_identity()
+    except IdentityMissingError:
+        typer.echo("note: no identity declared; capture refuses until: axon bootstrap --identity")
 
 
 @app.command()
@@ -287,6 +293,19 @@ def gain(
     typer.echo("\n".join(lines))
 
 
+def _identity_line() -> str:
+    try:
+        load_identity()
+    except IdentityMissingError as exc:
+        if exc.code == "identity_missing":
+            return "identity: missing - run: axon bootstrap --identity"
+        return (
+            f"identity: invalid at {displayed_identity_path()} ({exc.detail}) - run: "
+            "axon bootstrap --identity --replace"
+        )
+    return f"identity: declared (store default) at {displayed_identity_path()}"
+
+
 @app.command()
 def status(
     repo: str = typer.Option(None, "--repo", help="Repo name (default: cwd basename)"),
@@ -300,18 +319,21 @@ def status(
     repo_name = repo or repo_identity()
 
     # First, and before the store is touched: it must show when the store is down.
+    typer.echo(_identity_line())
     record = spool_refusals_path()
     try:
         refusals = read_spool_refusals(record)
     except (OSError, ValueError):
-        typer.echo(f"spool refusals: unreadable ({record})")
+        typer.echo(f"capture refusals: unreadable record at {record}")
     else:
-        if refusals is None:
-            typer.echo("spool refusals: 0")
+        if refusals is None or not refusals["count"]:
+            typer.echo("capture refusals: 0")
         else:
+            by_code = sorted(refusals["count_by_code"].items())
+            codes = ", ".join(f"{code} {n}" for code, n in by_code)
             typer.echo(
-                f"spool refusals: {refusals['count']} "
-                f"(last {refusals['last_at']}: {refusals['last_reason']})"
+                f"capture refusals: {refusals['count']} ({codes}; last {refusals['last_at']} "
+                f"{refusals['last_code']}: {refusals['last_reason']})"
             )
 
     async def _decisions():
@@ -338,6 +360,7 @@ def export(
     repo: str = typer.Option(None, "--repo", help="Repo name (default: cwd basename)"),
 ) -> None:
     """Export a repo's decisions to the Obsidian vault."""
+    require_identity_or_exit()
     from datetime import date
 
     from axon.cli.pb import _get_db_path
@@ -417,6 +440,8 @@ def rekey_repo(
             err=True,
         )
         raise typer.Exit(2)
+    if apply:
+        require_identity_or_exit()
 
     target = repo_identity(checkout)
     moved: list[tuple[str, str]] = []
@@ -494,6 +519,7 @@ from axon.cli.pb import (  # noqa: E402
     note,
     pending_app,
     profile_app,
+    require_identity_or_exit,
     seed_lessons,
     session_app,
     session_hook,

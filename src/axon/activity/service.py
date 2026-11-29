@@ -15,6 +15,7 @@ from axon.activity.models import (
 )
 from axon.activity.repository import PostgresActivityRepository
 from axon.activity.spool import activity_spool_paths, drain_spool, spool_event
+from axon.identity import IdentityMissingError, require_identity
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ class ActivityService:
         replayed under the wrong (harness, source_id) cursor identity, or
         this call's cursor would be stamped onto an unrelated source.
         """
+        require_identity()
         spooled = 0
         warnings: list[str] = []
         cursor_payload = cursor.model_dump(mode="json")
@@ -80,6 +82,8 @@ class ActivityService:
             spooled += 1
 
         def is_retryable(e: Exception) -> bool:
+            if isinstance(e, IdentityMissingError):
+                return True
             if isinstance(e, asyncpg.IntegrityConstraintViolationError):
                 return False
             return isinstance(e, (asyncpg.PostgresError, OSError))

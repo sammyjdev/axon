@@ -39,8 +39,8 @@ def test_doctor_warns_on_recorded_refusals():
     out = human_format(run_all_checks()).splitlines()
 
     line = (
-        f"[warn] {'capture.spool_refusals':<32} 2 spool refusal(s); "
-        f"last {_RECORD['last_at']}: {_RECORD['last_reason']}"
+        f"[warn] {'capture.spool_refusals':<32} 2 capture refusal(s) (spool_not_ignored 2); "
+        f"last {_RECORD['last_at']} spool_not_ignored: {_RECORD['last_reason']}"
     )
     assert line in out
     assert out[out.index(line) + 1] == (
@@ -52,7 +52,7 @@ def test_doctor_ok_without_record():
     """Criterion 17, no record."""
     out = human_format(run_all_checks()).splitlines()
 
-    assert f"[ ok ] {'capture.spool_refusals':<32} no spool refusals" in out
+    assert f"[ ok ] {'capture.spool_refusals':<32} no capture refusals" in out
 
 
 def test_doctor_reads_the_given_data_root(tmp_path):
@@ -60,7 +60,7 @@ def test_doctor_reads_the_given_data_root(tmp_path):
 
     out = human_format(run_all_checks(data_root=record.parent))
 
-    assert "2 spool refusal(s)" in out
+    assert "2 capture refusal(s)" in out
     assert str(record) in out
 
 
@@ -70,9 +70,9 @@ async def test_corrupt_record_is_reported_and_rewritten(tmp_path, monkeypatch, t
 
     out = human_format(run_all_checks())
 
-    assert f"[warn] {'capture.spool_refusals':<32} unreadable refusal record" in out
+    assert f"[warn] {'capture.spool_refusals':<32} refusal record unreadable (" in out
     status = runner.invoke(app, ["status", "--repo", "x"])
-    assert status.output.splitlines()[0].startswith("spool refusals: unreadable (")
+    assert status.output.splitlines()[1].startswith("capture refusals: unreadable record at ")
 
     monkeypatch.setenv("AXON_DATA_ROOT", str(tmp_path / ".axon"))
     _git(tmp_path, "init")

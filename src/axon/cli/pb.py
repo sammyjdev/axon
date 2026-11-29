@@ -6,16 +6,27 @@ import os
 import shutil
 import sys
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 if TYPE_CHECKING:
     from axon.store.session_store import SessionMemory
 
 import typer
 
+from axon import identity as capture_identity
 from axon.config.runtime import load_runtime_config, work_projects
 from axon.context.registry import VALID_CONTEXTS
+from axon.identity import (
+    IdentityMissingError,
+    format_identity,
+    identity_path,
+    parse_names,
+    read_identity,
+    restricted_root_is_configured,
+    write_identity,
+)
 
 app = typer.Typer(
     name="axon",
@@ -237,9 +248,9 @@ def doctor(
     results = run_all_checks()
     typer.echo("\ncapture checks (dec-114):")
     typer.echo(human_format(results))
-    # Advisory: shown, but left out of the exit code below.
+    privacy = run_privacy_checks()
     typer.echo("\nprivacy gates:")
-    typer.echo(human_format(run_privacy_checks()))
+    typer.echo(human_format(privacy))
 
     # presence + liveness (merged from the former axon.__main__ doctor)
     from datetime import UTC, datetime, timedelta
@@ -292,26 +303,182 @@ def doctor(
 
     typer.echo("\n".join(presence_lines))
 
-    severity = max_severity(results)
+    severity = max_severity(results + privacy)
     if severity is CheckStatus.FAIL:
         raise typer.Exit(2)
     if severity is CheckStatus.WARN:
         raise typer.Exit(1)
 
 
+def _usage_error(message: str) -> NoReturn:
+    typer.echo(message, err=True)
+    raise typer.Exit(2)
+
+
+def require_identity_or_exit() -> None:
+    """The CLI write commands call this before anything else."""
+    try:
+        capture_identity.require_identity()
+    except IdentityMissingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+
+
+def _hook_refused(cwd: str | None = None) -> bool:
+    """True after reporting a refusal: a hook says it once and exits 0."""
+    try:
+        capture_identity.require_identity(where=cwd)
+    except IdentityMissingError as exc:
+        typer.echo(f"[axon] {exc}", err=True)
+        return True
+    return False
+
+
+def _skip_restricted(command: str, transcript_path: str, cwd: str) -> bool:
+    """True, after one line, when the transcript may not be captured."""
+    from axon.activity import importer
+
+    try:
+        restricted = importer.transcript_is_restricted(Path(transcript_path), cwd)
+    except Exception as exc:  # unproven is restricted
+        reason = " ".join(str(exc).split())
+        typer.echo(f"[axon] {command}: unreadable transcript, skipped ({reason})", err=True)
+        return True
+    if restricted:
+        typer.echo(f"[axon] {command}: restricted session, skipped", err=True)
+    return restricted
+
+
+def _gate_root(flag: str | None) -> str:
+    """The restricted_root to declare: the flag, else AXON_RESTRICTED_ROOT."""
+    value = flag
+    if value is None:
+        value = os.environ.get("AXON_RESTRICTED_ROOT", "").strip()
+        if not value:
+            _usage_error(
+                "--restricted-root is required (AXON_RESTRICTED_ROOT is unset): "
+                'give a directory or "none"'
+            )
+    if not restricted_root_is_configured(value):
+        source = "--restricted-root" if flag is not None else "AXON_RESTRICTED_ROOT"
+        _usage_error(
+            f"{source} ({value}) is not an existing absolute directory: "
+            "pass --restricted-root <dir> or none"
+        )
+    return value if value == "none" else str(Path(value).expanduser())
+
+
+def _gate_names(flag: str | None) -> list[str]:
+    """The work_projects to declare: the flag, else AXON_WORK_PROJECTS."""
+    if flag is not None:
+        names = parse_names(flag)
+        if names is None:
+            _usage_error("--work-projects needs at least one name, or none")
+        return names
+    names = parse_names(os.environ.get("AXON_WORK_PROJECTS", ""))
+    if names is None:
+        _usage_error(
+            "--work-projects is required (AXON_WORK_PROJECTS is unset): "
+            'give a comma-separated list or "none"'
+        )
+    return names
+
+
+def _declare_identity(root_flag: str | None, names_flag: str | None, replace: bool) -> None:
+    """Write the identity file, and nothing else: no store, no database."""
+    try:
+        path = identity_path()
+    except IdentityMissingError as exc:
+        _usage_error(exc.detail)
+    root = _gate_root(root_flag)
+    names = _gate_names(names_flag)
+    declared_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        text = format_identity(root, names, declared_at)
+    except ValueError as exc:
+        _usage_error(str(exc))
+
+    try:
+        current = read_identity(path)
+    except IdentityMissingError as exc:
+        if exc.code != "identity_missing" and not replace:
+            typer.echo(
+                f"identity file at {path} is invalid ({exc.detail}); rerun with --replace",
+                err=True,
+            )
+            raise typer.Exit(1) from None
+    else:
+        declared_root = current.restricted_root
+        if declared_root != "none":
+            declared_root = str(Path(declared_root).expanduser())
+        if declared_root == root and list(current.work_projects) == names:
+            typer.echo(f"identity already declared at {path}; unchanged")
+            return
+        if not replace:
+            typer.echo(
+                "identity file exists with different values; rerun with --replace to overwrite",
+                err=True,
+            )
+            raise typer.Exit(1)
+
+    try:
+        write_identity(path, text)
+    except OSError as exc:
+        typer.echo(f"cannot write {path}: {exc}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"identity declared: store default at {path}")
+
+
 @app.command()
 def init(
-    engine: Annotated[str, typer.Option("--engine", help="Diretório do engine AXON")],
-    vault: Annotated[str, typer.Option("--vault", help="Diretório do vault externo")],
-    mode: Annotated[str, typer.Option("--mode", help="Modo operacional")] = "full-local",
+    engine: Annotated[
+        str | None, typer.Option("--engine", help="Diretório do engine AXON")
+    ] = None,
+    vault: Annotated[
+        str | None, typer.Option("--vault", help="Diretório do vault externo")
+    ] = None,
+    mode: Annotated[str | None, typer.Option("--mode", help="Modo operacional")] = None,
     force: Annotated[
         bool, typer.Option("--force", help="Sobrescreve .env.local existente")
     ] = False,
+    identity: Annotated[
+        bool,
+        typer.Option("--identity", help="Declare this machine: capture is closed until then"),
+    ] = False,
+    restricted_root: Annotated[
+        str | None,
+        typer.Option("--restricted-root", help='With --identity: a directory, or "none"'),
+    ] = None,
+    work_projects_flag: Annotated[
+        str | None,
+        typer.Option("--work-projects", help='With --identity: names, or "none"'),
+    ] = None,
+    replace: Annotated[
+        bool, typer.Option("--replace", help="With --identity: overwrite a different file")
+    ] = False,
 ) -> None:
-    """Gera scaffold inicial de `.env.local` para uma instalação nova."""
+    """Gera scaffold inicial de `.env.local`, ou declara a identidade (--identity)."""
+    if identity:
+        if engine is not None or vault is not None or mode is not None or force:
+            _usage_error("use --identity alone")
+        _declare_identity(restricted_root, work_projects_flag, replace)
+        return
+    for flag, given in (
+        ("--restricted-root", restricted_root is not None),
+        ("--work-projects", work_projects_flag is not None),
+        ("--replace", replace),
+    ):
+        if given:
+            _usage_error(f"{flag} needs --identity")
+    # optional in the signature only so that --identity can stand alone
+    if engine is None:
+        _usage_error("Missing option '--engine'.")
+    if vault is None:
+        _usage_error("Missing option '--vault'.")
+
     from axon.config.platform import _to_dotenv, detect_platform
 
-    normalized_mode = mode.strip().lower()
+    normalized_mode = (mode or "full-local").strip().lower()
     if normalized_mode not in _RUNTIME_MODES:
         supported = ", ".join(_RUNTIME_MODES)
         raise typer.BadParameter(f"mode deve ser um de: {supported}")
@@ -652,6 +819,7 @@ def session_note(
     text: Annotated[str, typer.Argument(help="Texto da nota")],
 ) -> None:
     """Adiciona uma nota livre à sessão atual."""
+    require_identity_or_exit()
     from axon.core.repo_identity import repo_identity
     from axon.store.session_store import SessionNote, SessionStore
 
@@ -715,6 +883,8 @@ async def _save_session_memory_with_spool(
         await store.save_session_memory(mem)
         if success_msg:
             typer.echo(success_msg)
+    except IdentityMissingError:
+        raise
     except Exception as exc:
         typer.echo(f"[axon] store save falhou ({exc}); gravando spool.", err=True)
         try:
@@ -753,6 +923,7 @@ def session_save(
     ] = None,
 ) -> None:
     """Salva a session memory como digest (chamado pelo Stop/SessionEnd hook do Claude Code)."""
+    require_identity_or_exit()
     from axon.core.repo_identity import is_git_repo, repo_identity
     from axon.memory.digest import digest_turns
     from axon.memory.transcript import parse_transcript_turns
@@ -774,6 +945,8 @@ def session_save(
         # harness. Reading only the env var is why this never fired.
         transcript_path = transcript or os.environ.get("CLAUDE_TRANSCRIPT_PATH")
         if transcript_path and os.path.exists(transcript_path):
+            if _skip_restricted("session-save", transcript_path, cwd):
+                return
             turns = parse_transcript_turns(transcript_path)
 
         if len(turns) < 2:
@@ -845,6 +1018,7 @@ def adr_add(
     ctx: Annotated[str | None, typer.Option("--ctx")] = None,
 ) -> None:
     """Adiciona um ADR. Abre editor se --title não informado."""
+    require_identity_or_exit()
     import datetime
 
     from axon.store.session_store import ADR, SessionStore
@@ -885,6 +1059,7 @@ def adr_sync(
     ] = None,
 ) -> None:
     """Exporta ADRs do DB para arquivos Markdown no vault Obsidian."""
+    require_identity_or_exit()
     import datetime
     import json
 
@@ -994,8 +1169,12 @@ def compact_hook() -> None:
 
     transcript_path = payload.get("transcript_path") or ""
     cwd = payload.get("cwd") or os.getcwd()
+    if _hook_refused(cwd):
+        return
     if not transcript_path or not os.path.exists(transcript_path):
         typer.echo(f"[axon] compact-hook: sem transcript ({transcript_path!r}).", err=True)
+        return
+    if _skip_restricted("compact-hook", transcript_path, cwd):
         return
     try:
         summary = last_compact_summary(transcript_path)
@@ -1037,6 +1216,8 @@ def session_hook() -> None:
 
     transcript_path = payload.get("transcript_path") or ""
     cwd = payload.get("cwd") or os.getcwd()
+    if _hook_refused(cwd):
+        return
     if not transcript_path or not os.path.exists(transcript_path):
         typer.echo(f"[axon] session-hook: sem transcript ({transcript_path!r}).", err=True)
         return
@@ -1210,6 +1391,7 @@ def hooks_status() -> None:
 @pending_app.command("drain")
 def pending_drain() -> None:
     """Drain .axon/pending/ into the SessionStore (dec-112)."""
+    require_identity_or_exit()
     from axon.store.pending import SpoolNotIgnoredError
     from axon.store.session_store import SessionStore
 
@@ -1244,6 +1426,7 @@ def seed_lessons(
     Idempotent: an unchanged entry is skipped, a changed entry is updated in
     place, and a new entry is inserted. Prints one status line per corpus entry.
     """
+    require_identity_or_exit()
     from axon.lessons.seed import seed_corpus
     from axon.mcp import server
 
@@ -1344,6 +1527,7 @@ def activity_run(
     prompt: Annotated[list[str], typer.Argument()] = None,
 ) -> None:
     """Run one explicit AGY invocation and store its captured activity."""
+    require_identity_or_exit()
     if harness != "agy":
         raise typer.BadParameter("Only --harness agy is supported")
     if not prompt:
@@ -1410,6 +1594,7 @@ def activity_import(
     Takes bare events or `activity export` envelopes. A session under the
     restricted tree is skipped whole; see `import_skip_reason`.
     """
+    require_identity_or_exit()
     if harness not in ("claude-code", "codex", "agy"):
         raise typer.BadParameter("harness must be claude-code, codex, or agy")
     if not path.is_file():
@@ -1560,6 +1745,8 @@ def activity_backfill(
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Count only, write nothing")] = False,
 ) -> None:
     """Import every transcript (subagents included); safe to run again."""
+    if not dry_run:
+        require_identity_or_exit()
     import asyncpg
 
     from axon.activity.importer import ImportResult, import_transcript
@@ -1641,6 +1828,7 @@ def activity_link_commits(
     all_sessions: Annotated[bool, typer.Option("--all", help="Every stored session")] = False,
 ) -> None:
     """Link the commits each stored session produced to that session (idempotent)."""
+    require_identity_or_exit()
     from axon.activity.commit_links import link_all_commits, link_commits
     from axon.activity.repository import PostgresActivityRepository
 

@@ -4,6 +4,7 @@ import json
 import asyncpg
 
 from axon.activity.models import ActivityEvent, ActivitySession, RecentSession, SourceCursor
+from axon.identity import require_identity
 from axon.store.pg_migrations import PG_MIGRATIONS_DIR, apply_pg_migrations
 
 
@@ -42,6 +43,7 @@ class PostgresActivityRepository:
             self._pool = None
 
     async def upsert_session(self, session: ActivitySession) -> None:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             await con.execute(
@@ -66,6 +68,7 @@ class PostgresActivityRepository:
             )
 
     async def upsert_event(self, event: ActivityEvent) -> None:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             await con.execute(
@@ -117,6 +120,7 @@ class PostgresActivityRepository:
     async def replay_spooled_event(
         self, event: ActivityEvent, cursor: SourceCursor, *, byte_offset: int
     ) -> None:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             async with con.transaction():
@@ -172,6 +176,7 @@ class PostgresActivityRepository:
         event_id: str | None,
         relation: str,
     ) -> int:
+        require_identity(record=False)
         if relation not in _RELATIONS:
             raise ValueError(f"relation MUST be one of {_RELATIONS}, got: {relation}")
 
@@ -273,6 +278,7 @@ class PostgresActivityRepository:
         """Store one source's new sessions and events and advance its cursor,
         all or nothing, without a spool file per event. Returns how many events
         were new."""
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             async with con.transaction():
@@ -376,6 +382,7 @@ class PostgresActivityRepository:
         self, *, commit: str, session_id: str, event_id: str | None
     ) -> bool:
         """Link a commit to the session that produced it; False when already linked."""
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             row = await con.fetchrow(

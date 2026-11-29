@@ -253,6 +253,38 @@ def _embedder_live_probe_stays_offline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _identity_declared(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Give every test its own identity declaration (F0.4), never the developer's.
+
+    All the places the identity can live are pointed at temp dirs, the two gate
+    variables are cleared, and a valid file with both gates declared open is
+    written. Returns the identity file's path; `no_identity` removes it.
+    """
+    config_dir = tmp_path_factory.mktemp("axon_identity")
+    monkeypatch.setenv("AXON_CONFIG", str(config_dir / "axon.toml"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg_config")))
+    monkeypatch.setenv("APPDATA", str(tmp_path_factory.mktemp("appdata")))
+    monkeypatch.delenv("AXON_RESTRICTED_ROOT", raising=False)
+    monkeypatch.delenv("AXON_WORK_PROJECTS", raising=False)
+    path = config_dir / "identity.toml"
+    path.write_text(
+        'version = 1\nstore = "default"\ndeclared_at = "2026-01-01T00:00:00Z"\n\n'
+        '[gates]\nrestricted_root = "none"\nwork_projects = []\n',
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.fixture
+def no_identity(_identity_declared: Path) -> Path:
+    """The same isolation with no identity file: capture must refuse."""
+    _identity_declared.unlink()
+    return _identity_declared
+
+
+@pytest.fixture(autouse=True)
 def _isolate_axon_engine(
     _shared_pg, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> Path:

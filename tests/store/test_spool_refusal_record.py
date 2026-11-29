@@ -62,6 +62,8 @@ async def test_each_refusal_updates_the_record(tmp_path, monkeypatch):
         "last_at": _NOW.isoformat(),
         "last_dir": str(repo / ".axon" / "pending"),
         "last_reason": first.reason,
+        "last_code": "spool_not_ignored",
+        "count_by_code": {"spool_not_ignored": 1},
     }
     assert json.loads(_record_path().read_text(encoding="utf-8")) == expected
 
@@ -71,6 +73,7 @@ async def test_each_refusal_updates_the_record(tmp_path, monkeypatch):
         **expected,
         "count": 2,
         "last_reason": second.reason,
+        "count_by_code": {"spool_not_ignored": 2},
     }
     assert "literal user prompt" not in _record_path().read_text(encoding="utf-8")
 

@@ -7,6 +7,7 @@ from enum import StrEnum
 from typing import Literal
 
 from axon.config.runtime import RuntimeConfig, is_corporate_context, load_runtime_config
+from axon.identity import IdentityMissingError, require_identity
 from axon.observability.compliance import ComplianceEvent, emit_compliance_event
 from axon.observability.trace_store import TracePayload, TraceStore
 
@@ -43,12 +44,14 @@ class ReasonCode(StrEnum):
     DENY_RATE_LIMIT = "DENY_RATE_LIMIT"
     DENY_DESTRUCTIVE_NO_CONSENT = "DENY_DESTRUCTIVE_NO_CONSENT"
     DENY_RESTRICTED_TOOL_WRITE = "DENY_RESTRICTED_TOOL_WRITE"
+    DENY_IDENTITY_MISSING = "DENY_IDENTITY_MISSING"
 
 
 class PolicyDenied(Exception):
     def __init__(self, decision: PolicyDecision) -> None:
         super().__init__(
-            f"policy denied tool action: {decision.reason_code.value}"
+            decision.message
+            or f"policy denied tool action: {decision.reason_code.value}"
         )
         self.decision = decision
 
@@ -64,6 +67,8 @@ class PolicyDecision:
     ctx: str | None
     sensitivity: SensitivityLevel
     metadata: dict[str, str] = field(default_factory=dict)
+    #: What PolicyDenied says instead of the reason code.
+    message: str = ""
 
 
 class PolicyRegistry:
@@ -217,7 +222,9 @@ class PolicyRegistry:
     ) -> PolicyDecision:
         sensitivity = self._sensitivity_from_ctx(ctx)
 
-        def _build(allowed: bool, reason: ReasonCode) -> PolicyDecision:
+        def _build(
+            allowed: bool, reason: ReasonCode, *, message: str = "", **extra: str
+        ) -> PolicyDecision:
             return PolicyDecision(
                 decision_id=str(uuid.uuid4()),
                 allowed=allowed,
@@ -227,14 +234,32 @@ class PolicyRegistry:
                 model="",
                 ctx=ctx,
                 sensitivity=sensitivity,
-                metadata={"risk": risk},
+                metadata={"risk": risk, **extra},
+                message=message,
             )
+
+        refused = None
+        if (
+            risk in ("write", "destructive")
+            and sensitivity is not SensitivityLevel.RESTRICTED
+        ):
+            try:
+                require_identity()
+            except IdentityMissingError as exc:
+                refused = exc
 
         if (
             risk in ("write", "destructive")
             and sensitivity is SensitivityLevel.RESTRICTED
         ):
             decision = _build(False, ReasonCode.DENY_RESTRICTED_TOOL_WRITE)
+        elif refused is not None:
+            decision = _build(
+                False,
+                ReasonCode.DENY_IDENTITY_MISSING,
+                message=str(refused),
+                identity_code=refused.code,
+            )
         elif risk == "destructive" and not _env_truthy("AXON_ALLOW_DESTRUCTIVE"):
             decision = _build(False, ReasonCode.DENY_DESTRUCTIVE_NO_CONSENT)
         else:

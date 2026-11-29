@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 import asyncpg
 
+from axon.identity import require_identity
 from axon.store._session_columns import (
     SESSION_MEMORY_SELECT,
     row_to_code_change,
@@ -114,6 +115,7 @@ class PostgresSessionRepository:
             await apply_pg_migrations(con)
 
     async def save_session_memory(self, mem: SessionMemory) -> int:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             if mem.session_id is not None:
@@ -139,6 +141,7 @@ class PostgresSessionRepository:
         self, con: asyncpg.Connection, mem: SessionMemory
     ) -> int:
         """One row per session id; a compact summary is a snapshot with no turns."""
+        require_identity(record=False)
         statement = _UPSERT_COMPACT if mem.raw_turns == 0 else _UPSERT_DIGEST
         async with con.transaction():
             row_id = await con.fetchval(
@@ -178,6 +181,7 @@ class PostgresSessionRepository:
         return [(r["project"], r["ids"][0], list(r["ids"][1:])) for r in rows]
 
     async def save_note(self, note: SessionNote) -> int:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             new_id = await con.fetchval(
@@ -206,6 +210,7 @@ class PostgresSessionRepository:
         return [row_to_session_note(r) for r in rows]
 
     async def save_code_change_inner(self, change: CodeChange) -> None:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             await con.execute(
@@ -234,6 +239,7 @@ class PostgresSessionRepository:
     async def save_session(
         self, session_id: str, agent: str, repo: str, *, context_payload: str = ""
     ) -> None:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             await con.execute(
@@ -246,6 +252,7 @@ class PostgresSessionRepository:
             )
 
     async def end_session(self, session_id: str) -> str | None:
+        require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             return await con.fetchval(

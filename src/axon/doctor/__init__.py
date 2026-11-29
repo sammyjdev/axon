@@ -43,11 +43,13 @@ def run_all_checks(*, data_root: Path | None = None) -> list[CheckResult]:
         check_hook_interpreters,
         check_install_freshness,
     )
+    from axon.doctor.checks.identity import check_identity
     from axon.doctor.checks.install_branch import check_install_branch
     from axon.doctor.checks.telemetry_freshness import check_telemetry_freshness
     from axon.doctor.checks.toolchain import check_commitlint_compat
 
     return [
+        check_identity(),
         check_pending_backlog(data_root=data_root),
         check_quarantine_size(data_root=data_root),
         check_warnings_log(data_root=data_root),
@@ -61,8 +63,8 @@ def run_all_checks(*, data_root: Path | None = None) -> list[CheckResult]:
 
 
 def run_privacy_checks() -> list[CheckResult]:
-    """Warn when a privacy gate's variable is unset. Advisory: kept out of
-    ``run_all_checks`` so an unset variable never changes the exit code."""
+    """Fail when a privacy gate is not configured. Shown under their own
+    heading by ``axon doctor``, and part of its exit code."""
     from axon.doctor.checks.privacy_gates import check_restricted_root, check_work_projects
 
     return [check_restricted_root(), check_work_projects()]

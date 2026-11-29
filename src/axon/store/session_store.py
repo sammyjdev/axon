@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field, field_validator
 
 from axon.core.decision import Decision
+from axon.identity import IdentityMissingError, require_identity
 from axon.store.pending import DrainResult, _pending_paths
 from axon.store.session_id import normalize_session_id
 
@@ -242,6 +243,8 @@ class SessionStore:
         """
         from axon.store.pending import drain_pending as _drain
 
+        # before any file is read, so a refusal moves and quarantines nothing
+        require_identity()
         paths = _pending_paths()
 
         async def sink(payload: dict) -> None:
@@ -282,7 +285,8 @@ class SessionStore:
                 raise ValueError(f"unknown payload kind: {kind!r}")
 
         def is_retryable(exc: Exception) -> bool:
-            if isinstance(exc, OSError):
+            # a declaration lost mid-drain leaves the payload where it is
+            if isinstance(exc, OSError | IdentityMissingError):
                 return True
             try:
                 import asyncpg

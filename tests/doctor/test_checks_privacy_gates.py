@@ -14,71 +14,96 @@ from axon.doctor.checks.privacy_gates import (
 
 
 @pytest.mark.parametrize("value", [None, "", "  "])
-def test_an_unset_restricted_root_warns_that_restricted_sessions_will_be_imported(
-    monkeypatch, value
+def test_an_unset_restricted_root_without_identity_fails(
+    no_identity, monkeypatch, value
 ) -> None:
-    if value is None:
-        monkeypatch.delenv("AXON_RESTRICTED_ROOT", raising=False)
-    else:
+    if value is not None:
         monkeypatch.setenv("AXON_RESTRICTED_ROOT", value)
 
     result = check_restricted_root()
 
-    assert result.status is CheckStatus.WARN
-    assert "AXON_RESTRICTED_ROOT" in result.detail
+    assert result.status is CheckStatus.FAIL
+    assert result.detail == (
+        "restricted_root not configured: set AXON_RESTRICTED_ROOT to an existing directory, "
+        f'or declare it in {no_identity} (a path or "none")'
+    )
 
 
-def test_a_set_restricted_root_is_ok(monkeypatch) -> None:
-    monkeypatch.setenv("AXON_RESTRICTED_ROOT", "~/employer")
+def test_a_set_restricted_root_is_ok(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AXON_RESTRICTED_ROOT", str(tmp_path))
 
-    assert check_restricted_root().status is CheckStatus.OK
+    result = check_restricted_root()
+
+    assert (result.status, result.detail) == (CheckStatus.OK, f"restricted_root: {tmp_path}")
+
+
+def test_a_missing_restricted_root_fails(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("AXON_RESTRICTED_ROOT", str(tmp_path / "employer"))
+
+    assert check_restricted_root().status is CheckStatus.FAIL
+
+
+def test_a_declared_none_is_ok() -> None:
+    result = check_restricted_root()
+
+    assert (result.status, result.detail) == (
+        CheckStatus.OK,
+        "restricted_root: none (declared)",
+    )
 
 
 @pytest.mark.parametrize("value", [None, "", " , "])
-def test_unset_work_projects_warn_that_work_adrs_are_not_gated(monkeypatch, value) -> None:
-    if value is None:
-        monkeypatch.delenv("AXON_WORK_PROJECTS", raising=False)
-    else:
+def test_unset_work_projects_without_identity_fail(no_identity, monkeypatch, value) -> None:
+    if value is not None:
         monkeypatch.setenv("AXON_WORK_PROJECTS", value)
 
     result = check_work_projects()
 
-    assert result.status is CheckStatus.WARN
-    assert "AXON_WORK_PROJECTS" in result.detail
+    assert result.status is CheckStatus.FAIL
+    assert result.detail == (
+        "work_projects not configured: set AXON_WORK_PROJECTS, "
+        f"or declare it in {no_identity} (a list, [] for none)"
+    )
 
 
-def test_set_work_projects_are_ok(monkeypatch) -> None:
+def test_set_work_projects_are_counted_never_named(monkeypatch) -> None:
     monkeypatch.setenv("AXON_WORK_PROJECTS", "client-a")
 
-    assert check_work_projects().status is CheckStatus.OK
+    result = check_work_projects()
+
+    assert (result.status, result.detail) == (CheckStatus.OK, "work_projects: 1 project(s)")
 
 
-def _unset_both(monkeypatch, tmp_path) -> None:
+def test_a_declared_empty_list_is_ok() -> None:
+    result = check_work_projects()
+
+    assert (result.status, result.detail) == (CheckStatus.OK, "work_projects: 0 project(s)")
+
+
+def _open_both(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("AXON_ENGINE", str(tmp_path))
     monkeypatch.setenv("AXON_DATA_ROOT", str(tmp_path))
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("AXON_RESTRICTED_ROOT", raising=False)
-    monkeypatch.delenv("AXON_WORK_PROJECTS", raising=False)
-    # Every other check passes, so the exit code shows only the privacy warnings.
+    # Every other check passes, so the exit code shows only the privacy gates.
     monkeypatch.setattr("axon.doctor.run_all_checks", lambda **_kwargs: [])
 
 
-def test_doctor_warns_about_both_open_gates_without_failing(monkeypatch, tmp_path) -> None:
-    _unset_both(monkeypatch, tmp_path)
+def test_doctor_fails_on_both_unconfigured_gates(no_identity, monkeypatch, tmp_path) -> None:
+    _open_both(monkeypatch, tmp_path)
 
     result = CliRunner().invoke(app, ["doctor"])
 
-    assert result.exit_code == 0, result.output
-    assert "AXON_RESTRICTED_ROOT is unset" in result.stdout
-    assert "AXON_WORK_PROJECTS is unset" in result.stdout
+    assert result.exit_code == 2, result.output
+    assert "restricted_root not configured" in result.stdout
+    assert "work_projects not configured" in result.stdout
 
 
-def test_doctor_ci_reports_both_open_gates(monkeypatch, tmp_path) -> None:
-    _unset_both(monkeypatch, tmp_path)
+def test_doctor_ci_reports_both_unconfigured_gates(no_identity, monkeypatch, tmp_path) -> None:
+    _open_both(monkeypatch, tmp_path)
 
     result = CliRunner().invoke(app, ["doctor", "--ci"])
 
     assert result.exit_code == 0, result.output
     by_name = {c["name"]: c for c in json.loads(result.stdout)["checks"]}
-    assert by_name["privacy.restricted_root"]["status"] == "warn"
-    assert by_name["privacy.work_projects"]["status"] == "warn"
+    assert by_name["privacy.restricted_root"]["status"] == "fail"
+    assert by_name["privacy.work_projects"]["status"] == "fail"

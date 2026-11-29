@@ -10,7 +10,6 @@ import reads from the same offset - the transcript itself is the spool.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,13 +18,13 @@ from typing import Literal
 from axon.activity.adapters.claude_code import parse_claude_code_session
 from axon.activity.adapters.codex import parse_codex_session
 from axon.activity.repository import PostgresActivityRepository
+from axon.identity import resolve_gates
 
 Harness = Literal["claude-code", "codex"]
 
 # Off-limits tree (employer work): a session there is skipped on its cwd alone.
-RESTRICTED_ROOT = Path(
-    os.environ.get("AXON_RESTRICTED_ROOT") or Path.home() / "dev" / "client-a"
-).expanduser()
+# None means the restricted_root gate decides, read at call time; tests set a path.
+RESTRICTED_ROOT: Path | None = None
 _SNIFF_LINES = 200
 
 
@@ -70,6 +69,7 @@ def _enters_restricted(path: Path) -> bool:
     # Only lines that can carry a cwd key are parsed: one spelling it plainly,
     # or one with a \u escape that could spell it. Matching the tree's name in
     # the raw bytes would miss an escaped or symlinked spelling of the path.
+    root = _restricted_root()
     with open(path, "rb") as handle:
         for line in handle:
             if b"cwd" not in line and b"\\u" not in line:
@@ -82,7 +82,7 @@ def _enters_restricted(path: Path) -> bool:
                 continue
             payload = entry.get("payload")
             cwds = [entry.get("cwd"), payload.get("cwd") if isinstance(payload, dict) else None]
-            if any(isinstance(c, str) and is_restricted(c) for c in cwds):
+            if any(isinstance(c, str) and _is_under(c, root) for c in cwds):
                 return True
     return False
 
@@ -92,13 +92,34 @@ def transcript_is_restricted(path: Path, cwd: str | None) -> bool:
     return is_restricted(cwd) or is_restricted(_sniff(path)[1]) or _enters_restricted(path)
 
 
-def is_restricted(cwd: str | None) -> bool:
-    if not cwd:
+def _named_root() -> str | None:
+    """The restricted_root the gate names, or None for no tree at all."""
+    value = resolve_gates().restricted_root
+    return None if value == "none" else value
+
+
+def _restricted_root() -> Path | str | None:
+    return RESTRICTED_ROOT if RESTRICTED_ROOT is not None else _named_root()
+
+
+def _is_under(cwd: str | None, root: Path | str | None) -> bool:
+    # a named root that is missing or relative still keeps its paths out
+    if not cwd or root is None:
         return False
     try:
-        return Path(cwd).expanduser().resolve().is_relative_to(RESTRICTED_ROOT.resolve())
+        path = Path(cwd).expanduser().resolve()
+    except (ValueError, RuntimeError):  # symlink loop, corrupt path: unproven is restricted
+        return True
     except OSError:
         return False
+    try:
+        return path.is_relative_to(Path(root).expanduser().resolve())
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def is_restricted(cwd: str | None) -> bool:
+    return bool(cwd) and _is_under(cwd, _restricted_root())
 
 
 def import_skip_reason(
@@ -107,9 +128,10 @@ def import_skip_reason(
     """Why `activity import` skips a session, or None to import it.
 
     `workspaces` are what the file and the database record for the session; a
-    `declared` workspace only stands in when neither knows one. With
-    AXON_RESTRICTED_ROOT set, a session nobody can place is skipped: an event
-    file carries no cwd, so assuming it safe would reopen the gate.
+    `declared` workspace only stands in when neither knows one. With a
+    restricted tree named, by variable or identity file, a session nobody can
+    place is skipped: an event file carries no cwd, so assuming it safe would
+    reopen the gate.
     """
     known = [w for w in workspaces if w]
     if is_restricted(str(path)) or any(is_restricted(w) for w in known):
@@ -118,7 +140,7 @@ def import_skip_reason(
         return None
     if declared:
         return "restricted cwd" if is_restricted(declared) else None
-    if (os.environ.get("AXON_RESTRICTED_ROOT") or "").strip():
+    if _named_root() is not None:
         return "unknown workspace"
     return None
 
