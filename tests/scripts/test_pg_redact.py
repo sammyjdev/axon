@@ -12,18 +12,18 @@ from scripts.pg_redact import redact_pg_url
 
 
 def test_a_password_in_the_userinfo_is_stripped() -> None:
-    assert redact_pg_url("postgresql://axon:secret@127.0.0.1:5433/axon") == (
-        "postgresql://axon@127.0.0.1:5433/axon"
+    assert redact_pg_url("postgresql://axon:secret@127.0.0.1:6543/axon") == (
+        "postgresql://axon@127.0.0.1:6543/axon"
     )
 
 
 def test_a_password_in_a_query_parameter_is_stripped() -> None:
-    out = redact_pg_url("postgresql://axon@127.0.0.1:5433/axon?password=S3cret&sslmode=require")
+    out = redact_pg_url("postgresql://axon@127.0.0.1:6543/axon?password=S3cret&sslmode=require")
     assert "S3cret" not in out, out
     assert "sslmode=require" in out, "a harmless parameter must survive"
 
 
 def test_a_dsn_the_parser_cannot_read_is_not_echoed_back() -> None:
     """No scheme, so urlsplit finds no netloc. Fail closed, never echo the input."""
-    out = redact_pg_url("axon:secret@127.0.0.1:5433/axon")
+    out = redact_pg_url("axon:secret@127.0.0.1:6543/axon")
     assert "secret" not in out, out

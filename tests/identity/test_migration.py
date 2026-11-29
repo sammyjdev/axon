@@ -110,6 +110,7 @@ async def _snapshot(dsn: str) -> dict[str, tuple[int, str | None]]:
         await con.close()
 
 
+@pytest.mark.pg
 def test_bootstrap_identity_touches_no_data(dsn, _identity_declared, monkeypatch):
     asyncio.run(_seed(dsn))
     before = asyncio.run(_snapshot(dsn))
@@ -137,6 +138,7 @@ def test_bootstrap_identity_touches_no_data(dsn, _identity_declared, monkeypatch
     assert asyncio.run(_snapshot(dsn)) == before
 
 
+@pytest.mark.pg
 def test_skipped_then_declared_backfills_activity(dsn, no_identity, tmp_path):
     transcripts = tmp_path / "claude"
     transcripts.mkdir()

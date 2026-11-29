@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncpg
 import pytest
 
+pytestmark = pytest.mark.pg
+
 pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer  # noqa: E402
 

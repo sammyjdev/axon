@@ -24,6 +24,11 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = [
+    pytest.mark.http,
+    pytest.mark.skipif(shutil.which("node") is None, reason="node not installed"),
+]
+
 pytest.importorskip("fastapi", reason="fastapi not installed; skipping dashboard tests")
 pytest.importorskip("httpx", reason="httpx not installed; skipping dashboard tests")
 
@@ -31,7 +36,6 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from axon.http.app import app  # noqa: E402
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 # ---------------------------------------------------------------------------
 # Hostile payloads (markup that must end up as text, never as elements)

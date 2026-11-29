@@ -5,8 +5,11 @@ import json
 import os
 from pathlib import Path
 
-import asyncpg
 import pytest
+
+pytestmark = pytest.mark.pg
+
+import asyncpg
 
 from axon.activity import importer
 from axon.activity.importer import import_transcript

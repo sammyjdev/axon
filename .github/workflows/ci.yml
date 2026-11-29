@@ -71,7 +71,7 @@ jobs:
           test -z "$out"
           test -z "$err"
       - name: pytest config + hooks
-        run: python3 -m pytest tests/config tests/hooks -q
+        run: python3 -m pytest tests/config tests/hooks -q -m "not pg and not http"
 
   # The matrix job above stays narrow (config + hooks) because it runs twice. This runs the WHOLE suite once - breadth, not permutations.
   # Held back on 2026-08-04 because the suite was red on ubuntu; landed once
@@ -107,6 +107,9 @@ jobs:
           test -z "$out"
           test -z "$err"
       - name: pytest (whole suite)
+        # With CI set, a pg or http test that would skip fails (tests/conftest.py).
+        env:
+          CI: "1"
         # C29 of F0.4b runs in mount-containment-native, which allows its namespace.
         run: >-
           python3 -m pytest -q -rs

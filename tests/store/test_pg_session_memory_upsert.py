@@ -9,6 +9,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+pytestmark = pytest.mark.pg
+
 pytest.importorskip("testcontainers.postgres")
 import asyncpg  # noqa: E402
 from testcontainers.postgres import PostgresContainer  # noqa: E402

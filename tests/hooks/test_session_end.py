@@ -57,6 +57,7 @@ def test_session_end_runs_the_import_after_the_digest_and_a_failing_step_stops_n
     assert "digest failed: store down" in result.output
 
 
+@pytest.mark.pg
 def test_the_session_hook_stores_the_transcript_events(tmp_path):
     dsn = os.environ["AXON_PG_URL"]
     if "axon_tests_have_no_database" in dsn:
@@ -160,6 +161,7 @@ def test_commits_are_linked_after_the_transcript_is_imported() -> None:
     ]
 
 
+@pytest.mark.pg
 def test_the_session_hook_links_the_commit_the_session_made(tmp_path):
     import subprocess
 
@@ -231,6 +233,7 @@ def test_the_context_file_is_refreshed_after_commits_are_linked() -> None:
     ]
 
 
+@pytest.mark.pg
 def test_a_session_that_ends_shows_its_first_and_last_ask_in_the_repo_context(tmp_path):
     """The adapters' message format, the import and the context query agree end to end."""
     import subprocess

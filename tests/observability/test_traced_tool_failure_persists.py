@@ -17,8 +17,11 @@ Found by the GPT-family cross-review, 2026-08-27.
 
 from __future__ import annotations
 
-import asyncpg
 import pytest
+
+pytestmark = pytest.mark.pg
+
+import asyncpg
 
 from axon.config.runtime import load_runtime_config
 from axon.observability.traced_tool import _record_tool_failure

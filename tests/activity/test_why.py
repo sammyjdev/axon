@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import asyncpg
 import pytest
 
+pytestmark = pytest.mark.pg
+
 pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer
 

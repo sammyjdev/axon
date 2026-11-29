@@ -10,8 +10,11 @@ from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from pathlib import Path
 
-import asyncpg
 import pytest
+
+pytestmark = pytest.mark.pg
+
+import asyncpg
 
 from axon.core.decision import Decision
 from axon.mcp import server

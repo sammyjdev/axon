@@ -49,7 +49,7 @@ class _Activity:
         (["health"], "# AXON health"),
         (["adr", "list", "--project", "p"], "Nenhum ADR"),
         (["activity", "search", "q"], "no conversation matching"),
-        (["serve-http"], None),
+        pytest.param(["serve-http"], None, marks=pytest.mark.http),
     ],
 )
 def test_reads_without_identity(no_identity, monkeypatch, tmp_path, argv, expected):

@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.pg
+
 from axon.core.decision import Decision
 from axon.store.session_store import SessionStore
 from scripts.purge_test_artifacts import (

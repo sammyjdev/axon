@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.http
+
 pytest.importorskip("fastapi", reason="fastapi not installed; skipping promotion routes")
 pytest.importorskip("httpx", reason="httpx not installed; skipping promotion routes")
 

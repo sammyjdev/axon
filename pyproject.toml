@@ -95,6 +95,11 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "--strict-markers"
+markers = [
+    "pg: needs a Postgres container; under CI a skip fails",
+    "http: needs the http extra; under CI a skip fails",
+]
 
 [tool.ruff]
 # Match requires-python (>=3.11) so ruff never suggests py312-only syntax

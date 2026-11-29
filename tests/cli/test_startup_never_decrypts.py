@@ -35,7 +35,9 @@ def guard_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "AXON_CREDENTIALS_FILE": str(store),
         "AXON_STANDIN_MARKER": str(marker),
-        "PYTHONPATH": str(_SRC),
+        "PYTHONPATH": os.pathsep.join(
+            p for p in (str(_SRC), os.environ.get("PYTHONPATH", "")) if p
+        ),
     }
     return env, marker
 

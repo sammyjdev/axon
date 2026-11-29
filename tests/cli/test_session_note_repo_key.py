@@ -12,8 +12,11 @@ import os
 import subprocess
 from pathlib import Path
 
-import asyncpg
 import pytest
+
+pytestmark = pytest.mark.pg
+
+import asyncpg
 
 from axon.cli import pb
 from axon.mcp import server

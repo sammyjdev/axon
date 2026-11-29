@@ -101,6 +101,7 @@ def _edit(path, name="Edit"):
     return {"type": "tool_use", "name": name, "input": {"file_path": path}}
 
 
+@pytest.mark.pg
 async def test_the_brief_keeps_one_session_pointer_and_drops_raw_sections(activity, git_repo):
     root = git_repo
     sha = _git(root, "rev-parse", "HEAD")
@@ -137,6 +138,7 @@ async def test_the_brief_keeps_one_session_pointer_and_drops_raw_sections(activi
     assert sha[:7] not in text
 
 
+@pytest.mark.pg
 async def test_the_file_never_passes_100_lines(activity, git_repo):
     for i in range(20):
         sid = f"s{i:02d}"
@@ -180,6 +182,7 @@ async def test_the_file_never_passes_100_lines(activity, git_repo):
     assert "more commit" not in joined
 
 
+@pytest.mark.pg
 async def test_a_repo_with_no_activity_still_gets_decisions(activity, git_repo):
     store = _Store([Decision(id="dec-007", timestamp=T0, agent="manual", repo="axon",
                              status="active", summary="keep it small")])
@@ -208,6 +211,7 @@ async def test_refresh_outside_a_git_repo_is_a_quiet_no_op(tmp_path):
     assert await refresh_context_for_cwd(tmp_path) is None
 
 
+@pytest.mark.pg
 async def test_refresh_from_a_subdirectory_writes_the_repo_root_file(activity, git_repo):
     sub = git_repo / "src"
     sub.mkdir()
@@ -220,6 +224,7 @@ async def test_refresh_from_a_subdirectory_writes_the_repo_root_file(activity, g
     assert "# AXON context — axon" in text
 
 
+@pytest.mark.pg
 async def test_regenerating_with_50_sessions_of_200_events_is_fast(activity, git_repo):
     pool = await activity._ensure_pool()
     async with pool.acquire() as con:

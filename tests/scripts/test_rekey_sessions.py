@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import os
 
-import asyncpg
 import pytest
+
+pytestmark = pytest.mark.pg
+
+import asyncpg
 
 from axon.store.pg_migrations import apply_pg_migrations
 from scripts.rekey_sessions import (

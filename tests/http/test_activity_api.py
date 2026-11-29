@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 import pytest
 from fastapi.testclient import TestClient
 
+pytestmark = [pytest.mark.http, pytest.mark.pg]
+
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 pytest.importorskip("testcontainers.postgres")

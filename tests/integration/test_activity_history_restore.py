@@ -2,8 +2,13 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-import asyncpg
 import pytest
+
+pytestmark = pytest.mark.pg
+
+pytest.importorskip("testcontainers.postgres")
+
+import asyncpg
 from testcontainers.postgres import PostgresContainer
 
 from axon.activity.adapters.agy import build_agy_session

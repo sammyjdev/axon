@@ -50,7 +50,12 @@ def _run(
         ["unshare", "--user", "--map-root-user", "--mount", "--propagation", "private",  # noqa: S607
          sys.executable, str(_CHILD), str(plan_file)],
         capture_output=True, text=True, timeout=300,
-        env={**os.environ, "PYTHONPATH": str(_REPO_ROOT)},
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(
+                p for p in (str(_REPO_ROOT), os.environ.get("PYTHONPATH", "")) if p
+            ),
+        },
     )
     if done.returncode != 0:
         raise RuntimeError(f"setup failed (exit {done.returncode}): {done.stderr[-3000:]}")
