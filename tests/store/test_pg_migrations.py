@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import shutil
 import time
 import warnings
@@ -21,6 +22,7 @@ from axon.store.pg_migrations import (  # noqa: E402
     PG_MIGRATIONS_DIR,
     apply_pg_migrations,
 )
+from axon.store.session_store import SessionNote  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -314,5 +316,177 @@ async def test_0008_rejects_the_old_insert_and_accepts_the_current_one(
         with pytest.raises(asyncpg.exceptions.InvalidColumnReferenceError):
             await con.fetchval(old_insert, "p", "another", 1, row[3])
         assert await con.fetchval(current_insert, "p", "another", 1, row[3]) is not None
+    finally:
+        await con.close()
+
+
+# ── 0009: digest natural keys, 0010: store_meta and lessons (F1.1a) ───────────
+
+M0009 = "0009_digest_natural_keys"
+M0010 = "0010_store_meta_lessons"
+
+# The statements of pg_session_repository.py at add3c9b6.
+_OLD_NOTE = (
+    "INSERT INTO session_note (project, body, created_at) VALUES ($1, $2, $3)"
+    " ON CONFLICT (project, md5(body), created_at) DO NOTHING RETURNING id"
+)
+_OLD_MEMORY = (
+    "INSERT INTO session_memory (project, summary, raw_turns, created_at)"
+    " VALUES ($1, $2, $3, $4)"
+    " ON CONFLICT (project, md5(summary), raw_turns, created_at)"
+    " WHERE session_id IS NULL DO NOTHING RETURNING id"
+)
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+async def _schema_at_0008(con: asyncpg.Connection, tmp_path: Path) -> None:
+    old = tmp_path / "at0008"
+    old.mkdir(exist_ok=True)
+    for path in PG_MIGRATIONS_DIR.glob("*.sql"):
+        if path.name < "0009":
+            shutil.copy(path, old / path.name)
+    await con.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+    await apply_pg_migrations(con, old)
+
+
+async def _end_state(con: asyncpg.Connection) -> dict[str, list[tuple]]:
+    queries = {
+        "versions": "SELECT version FROM schema_version ORDER BY version",
+        "columns": "SELECT table_name, column_name, data_type, is_nullable"
+        " FROM information_schema.columns"
+        " WHERE table_name IN ('session_note', 'session_memory') ORDER BY 1, 2",
+        "indexes": "SELECT indexname, indexdef FROM pg_indexes"
+        " WHERE tablename IN ('session_note', 'session_memory') ORDER BY 1",
+    }
+    return {name: [tuple(r) for r in await con.fetch(sql)] for name, sql in queries.items()}
+
+
+async def test_digest_backfill(pg_dsn, tmp_path: Path) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    bodies = ["a made-up note", "a made-up note ", "ação 漢字\n" * 2000]
+    con = await asyncpg.connect(pg_dsn)
+    try:
+        await _schema_at_0008(con, tmp_path)
+        for body in bodies:
+            await con.execute(_OLD_NOTE, "p", body, start)
+            await con.execute(_OLD_MEMORY, "p", body, 3, start)
+        await con.execute(
+            "INSERT INTO session_memory (project, summary, raw_turns, created_at, session_id)"
+            " VALUES ('p', 'keyed', 1, $1, 'made-up-session')", start
+        )
+        ids = [r["id"] for r in await con.fetch("SELECT id FROM session_note ORDER BY id")]
+
+        await apply_pg_migrations(con, PG_MIGRATIONS_DIR)
+        await apply_pg_migrations(con, PG_MIGRATIONS_DIR)
+
+        notes = await con.fetch(
+            "SELECT id, body, body_digest,"
+            " encode(sha256(convert_to(body, 'UTF8')), 'hex') AS recomputed"
+            " FROM session_note ORDER BY id"
+        )
+        assert [(r["id"], r["body"]) for r in notes] == list(zip(ids, bodies, strict=True))
+        assert all(r["body_digest"] == r["recomputed"] == _sha(r["body"]) for r in notes)
+        memories = await con.fetch("SELECT summary, summary_digest FROM session_memory")
+        assert len(memories) == 4
+        assert all(r["summary_digest"] == _sha(r["summary"]) for r in memories)
+
+        state = await _end_state(con)
+        nullable = {(t, c): n for t, c, _, n in state["columns"]}
+        assert nullable["session_note", "body_digest"] == "NO"
+        assert nullable["session_memory", "summary_digest"] == "NO"
+        indexes = dict(state["indexes"])
+        assert not any("md5" in definition for definition in indexes.values())
+        assert "(project, body_digest, created_at)" in indexes["uq_session_note_digest"]
+        memory = indexes["uq_session_memory_digest"]
+        assert "(project, summary_digest, raw_turns, created_at)" in memory
+        assert "WHERE (session_id IS NULL)" in memory
+        assert "WHERE (session_id IS NOT NULL)" in indexes["uq_session_memory_session_id"]
+        assert M0009 in {version for (version,) in state["versions"]}
+
+        # code before 0009 cannot write any more: its conflict targets are gone
+        with pytest.raises(asyncpg.exceptions.InvalidColumnReferenceError):
+            await con.execute(_OLD_NOTE, "p", "another", start)
+        with pytest.raises(asyncpg.exceptions.InvalidColumnReferenceError):
+            await con.execute(_OLD_MEMORY, "p", "another", 1, start)
+    finally:
+        await con.close()
+
+
+async def test_0010_creates_store_meta_and_lessons(pg_dsn) -> None:
+    con = await asyncpg.connect(pg_dsn)
+    try:
+        await con.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+        await apply_pg_migrations(con, PG_MIGRATIONS_DIR)
+
+        columns = await con.fetch(
+            "SELECT column_name, data_type, is_nullable FROM information_schema.columns"
+            " WHERE table_name = 'store_meta' ORDER BY ordinal_position"
+        )
+        assert [tuple(r) for r in columns] == [("key", "text", "NO"), ("value", "text", "NO")]
+        assert await con.fetchval(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+            " WHERE conrelid = 'store_meta'::regclass AND contype = 'p'"
+        ) == "PRIMARY KEY (key)"
+        assert await con.fetchval("SELECT count(*) FROM store_meta") == 0
+        assert await con.fetchval("SELECT count(*) FROM lessons") == 0
+        assert await con.fetchval(
+            "SELECT count(*) FROM schema_version WHERE version = $1", M0010
+        ) == 1
+    finally:
+        await con.close()
+
+
+async def test_0009_downgrade_and_reupgrade(pg_dsn, tmp_path: Path, monkeypatch) -> None:
+    from tests._store_helpers import default_store
+    from tests.test_docs_storage import downgrade_sql
+
+    monkeypatch.setenv("AXON_PG_URL", pg_dsn)
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    con = await asyncpg.connect(pg_dsn)
+    try:
+        await con.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+        async with default_store() as store:
+            await store.sessions.save_note(
+                SessionNote(project="p", body="before", created_at=start)
+            )
+        recorded = await _end_state(con)
+        versions = {version for (version,) in recorded["versions"]}
+        assert {M0009, M0010} <= versions
+        with pytest.raises(asyncpg.exceptions.InvalidColumnReferenceError):
+            await con.execute(_OLD_NOTE, "p", "refused", start)
+
+        async with con.transaction():
+            await con.execute(downgrade_sql())
+
+        left = {r["version"] for r in await con.fetch("SELECT version FROM schema_version")}
+        assert left == versions - {M0009}
+        assert M0010 in left
+        note = await con.fetchval(_OLD_NOTE, "p", "written by the old code", start)
+        memory = await con.fetchval(_OLD_MEMORY, "p", "an old summary", 2, start)
+        assert note is not None and memory is not None
+        # the old key dedupes again
+        assert await con.fetchval(_OLD_NOTE, "p", "written by the old code", start) is None
+
+        async with default_store():
+            pass
+
+        assert await _end_state(con) == recorded
+        for table, text, digest in (
+            ("session_note", "body", "body_digest"),
+            ("session_memory", "summary", "summary_digest"),
+        ):
+            rows = await con.fetch(f"SELECT {text} AS t, {digest} AS d FROM {table}")  # noqa: S608
+            assert rows and all(r["d"] == _sha(r["t"]) for r in rows)
+        assert await con.fetchval(
+            "SELECT count(*) FROM (SELECT 1 FROM session_note"
+            " GROUP BY project, body_digest, created_at HAVING count(*) > 1) d"
+        ) == 0
+        assert await con.fetchval(
+            "SELECT count(*) FROM (SELECT 1 FROM session_memory WHERE session_id IS NULL"
+            " GROUP BY project, summary_digest, raw_turns, created_at HAVING count(*) > 1) d"
+        ) == 0
     finally:
         await con.close()
