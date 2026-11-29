@@ -464,6 +464,110 @@ def workspace_verdict(location: str | Path, *, base: str | Path | None = None) -
         return _unclear(exc)
 
 
+def _repository_git(where: str, args: Sequence[str], *, unset: bool = False) -> str:
+    """git's output for a question that must be answered, else Unproven. With
+    `unset`, exit 1 answers "" (`config --get` of a key that is not set)."""
+    from axon.store.pending import clean_git_env
+
+    env = clean_git_env()
+    try:
+        # S603: argv list, no shell; fixed questions about a repository git named
+        # S607: git is looked up on PATH because its location differs per machine
+        done = subprocess.run(  # noqa: S603
+            ["git", "-C", where, *args],  # noqa: S607
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",  # these are paths
+            timeout=_GIT_TIMEOUT_S,
+            env=env,
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise Unproven("git_failed") from None
+    if unset and done.returncode == 1:
+        return ""
+    if done.returncode != 0:
+        raise Unproven("git_failed")
+    return done.stdout
+
+
+def _working_trees(where: str, selector: Sequence[str]) -> list[str]:
+    """Every working tree git knows for the repository `selector` names."""
+
+    def ask(*args: str) -> str:
+        return _repository_git(where, [*selector, *args]).removesuffix("\n")
+
+    git_dir = posixpath.join(where, ask("rev-parse", "--git-dir"))
+    common = posixpath.join(where, ask("rev-parse", "--git-common-dir"))
+    configured = _repository_git(
+        where, [f"--git-dir={common}", "config", "--get", "core.worktree"], unset=True
+    ).removesuffix("\n")
+    listed: list[str] = []
+    records = ask("worktree", "list", "--porcelain", "-z").split("\0\0")
+    for number, record in enumerate(records):
+        fields = record.split("\0")
+        if not fields[0].startswith("worktree "):
+            continue
+        path = fields[0].removeprefix("worktree ")
+        if number == 0:
+            if "bare" in fields:
+                continue
+            # git lists the git directory for `--separate-git-dir`: the main
+            # working tree is then unknown from a linked worktree
+            if (
+                not configured
+                and not os.path.lexists(posixpath.join(path, ".git"))
+                and os.path.realpath(git_dir) != os.path.realpath(common)
+            ):
+                raise Unproven("git_failed")
+        listed.append(path)
+    if not listed and not records[0]:
+        raise Unproven("git_failed")
+    if configured:
+        listed.append(posixpath.join(common, configured))
+    return listed
+
+
+def hosting_repository_verdict(
+    where: str | Path, *, git_dirs: Sequence[str] = (), work_tree: str | None = None
+) -> Containment:
+    """Whether the restricted root is, or is inside, a working tree of the
+    repository git finds from `where` or of one that `git_dirs` name. Never raises."""
+    unclear: str | None = None
+    try:
+        if named_restricted_root() is None:
+            return Containment.OUT
+        base = os.fspath(where)
+        selectors = [[f"--git-dir={posixpath.join(base, value)}"] for value in git_dirs]
+        trees = [posixpath.join(base, work_tree)] if work_tree else []
+    except Exception as exc:
+        return _unclear(exc)
+    try:
+        if _git_location(base, "--git-common-dir") is not None:
+            selectors.insert(0, [])
+            top = _repository_git(base, ["rev-parse", "--show-toplevel"])
+            trees.append(top.removesuffix("\n"))
+    except Exception as exc:
+        _unclear(exc)
+        unclear = unclear_reason()
+    for selector in selectors:
+        try:
+            trees += _working_trees(base, selector)
+        except Exception as exc:
+            _unclear(exc)
+            unclear = unclear or unclear_reason()
+    for tree in dict.fromkeys(trees):
+        verdict = contains_restricted_root(tree)
+        if verdict is Containment.IN:
+            return verdict
+        if verdict is Containment.UNCLEAR:
+            unclear = unclear or unclear_reason()
+    if unclear is None:
+        return Containment.OUT
+    _unclear_reason.set(unclear)
+    return Containment.UNCLEAR
+
+
 def workspace_is_restricted(location: str | Path, *, base: str | Path | None = None) -> bool:
     return workspace_verdict(location, base=base) is not Containment.OUT
 

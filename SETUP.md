@@ -59,6 +59,8 @@ embedding provider (dec-138). The optional vault hook is the only LLM call left.
 
    Work that runs under the restricted root is not captured: git hooks skip, axon note and axon adr add refuse, MCP write tools are denied (DENY_RESTRICTED_TREE_WRITE), and conversations, activity run and activity import are skipped. Rerun axon install-hooks in each repo so the hooks show this.
 
+   If a git repository contains the restricted root (in its main folder or in a worktree), its git hooks capture nothing at all: every commit, pull and rebase is skipped, from any folder or linked worktree. A separate clone kept elsewhere is another repository and is captured.
+
    Conversations are checked only by where they ran (the recorded folders and their git repository), never by which files were opened: a session started outside the restricted root, or in a folder that contains it, that reads or edits files inside is stored. Do that work in a session started inside the restricted root.
 
    Old conversations are judged by today's folders and settings, and axon activity backfill has no date filter: take such files out before running it, and do not resume them.

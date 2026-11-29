@@ -10,7 +10,8 @@ Only a commit that carries a signal is captured, and no handler calls an LLM:
 ``arch:`` / ``decision:`` subjects and the ``ADR-Decision:`` trailer become a
 draft Decision, a ``Lesson:`` trailer becomes a lesson draft. A plain commit
 touches nothing (dec-138). Under the restricted root nothing is captured: every
-capture handler asks `hook_capture_allowed` first (F0.4b).
+capture handler asks `hook_capture_allowed` first (F0.4b). A repository with a
+working tree that contains the restricted root is skipped as a whole.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from axon.identity import (
     Containment,
     IdentityMissingError,
     containment,
+    hosting_repository_verdict,
     require_identity,
     unclear_reason,
     workspace_verdict,
@@ -83,6 +85,18 @@ def _hook_verdict(cwd: Path | None) -> tuple[Containment, str]:
         if not value or worst is Containment.IN:
             continue
         verdict = containment(value, base=where)
+        if verdict is Containment.IN:
+            worst = verdict
+        elif verdict is Containment.UNCLEAR and worst is Containment.OUT:
+            worst, reason = verdict, unclear_reason()
+    if worst is not Containment.IN:
+        # a repository that holds the restricted root is skipped as a whole: git
+        # does not always say which folder the command was run in
+        verdict = hosting_repository_verdict(
+            where,
+            git_dirs=[v for n in ("GIT_DIR", "GIT_COMMON_DIR") if (v := os.environ.get(n))],
+            work_tree=os.environ.get("GIT_WORK_TREE"),
+        )
         if verdict is Containment.IN:
             worst = verdict
         elif verdict is Containment.UNCLEAR and worst is Containment.OUT:

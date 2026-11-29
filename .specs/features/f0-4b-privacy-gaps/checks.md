@@ -203,12 +203,14 @@ Red: the appended turn is stored.
 | 46298014863 | 50ff82e | first implementation | native: 3 passed; full suite: 4 failed (one product fault, two wrong patches in tests) |
 | 46298549306 | aade72f | deliberate breaks, reverted in the next commit | native: 3 failed; full suite: 183 failed |
 | 46301744220 | 45036b3 | fix round 1, tests only | full suite: 8 failed, 2301 passed, 3 skipped, 3 deselected; py3.11 and py3.12: 2 failed, 233 passed; native: 3 passed |
+| 46304668206 | c8b2739 | criterion 34 changed, tests only | full suite: 12 failed, 2312 passed, 3 skipped, 3 deselected; py3.11 and py3.12: 12 failed, 238 passed; native: 3 passed |
 
 - Every criterion but the guards was red on 7df8faa. The guards C6, C13, the outside cases of C32 and the control of C29 passed there and failed on aade72f; C7 (b) and (c) carry a planted module as their break. The 6 `outside` / `client name` cases of C10 were already red on 7df8faa (`assert 0 == 1`), on the in-tree half each appends: their outside assertions passed there and failed on aade72f. The C13 break on aade72f is half of the plan's: it computes the verdict for read tools but does not run policy step 3 for them.
 - C1 and most of C18, C24 (a)-(e) and (h) are red by the missing function, as the plan states; C28 and C30 fail on behaviour (`is_restricted` is False), except `test_none_reads_no_mount_evidence` and the `OUT` and `IN` rows, which are red by the missing function.
 - Contract test against the workflow of efe0d7f1 (local run): 2 failed, the first naming the missing job.
 - C17: every count was 0 at efe0d7f1.
 - Fix round 1, run 46301744220: C34 `commit` and `post-merge` captured silently (empty stderr); the two new `_CORRUPT` rows raised `TypeError`; `clean_git_env` and `_repo_place` did not exist; the lone surrogate raised `UnicodeEncodeError`. The outside cases of C34 passed (guard). The former inventory and job contract, run locally on the new planted cases, saw none of them.
+- Criterion 34 changed, run 46304668206: the 8 cases of `test_repository_holding_tree_is_skipped` and the 3 of `test_unproven_worktrees_are_skipped` printed no `[axon]` line; the later rebase printed none. Each stops at that assertion, so the log shows no draft count. The guards (subfolder commit and merge, other repository) passed; the break of the latter was not run.
 - Tests changed after their red: `test_note_refused_under_tree` no longer wants an empty stdout (`axon session` prints its own line); the C13, C15 and C25 tests patched the decorator instead of its module, so their red was taken again on aade72f.
 
 ## Fix round 1
@@ -225,6 +227,14 @@ Review 6104408984 (Rita F1-F6), Vera's final acceptance of 30d40b6 and Ines's jo
 | Rita F5 and Vera 1, inventory of one module | C7, `test_the_inventory_follows_every_module` | the former walk finds nothing in the planted modules (local run) |
 | Rita F6 and Ines 1-2, job contract | C29, new weakenings of `test_each_weakening_is_seen` | the former `problems` accepts them (local run) |
 | Vera 4, loose stdout | C8, exact stdout per command | guard: not seen failing |
+
+## Fix round 2
+
+Vera's delta acceptance of f77e4d4 (N1, section 8) and Sammy's answer under the plan's `Approved` lines; criterion 34 only.
+
+| Finding | Check and proof | Seen failing by |
+| --- | --- | --- |
+| Vera N1, pull, rebase, alias, replay and outside commits captured | C34 | run 46304668206 |
 
 ## Coverage
 
