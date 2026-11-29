@@ -49,6 +49,21 @@ _outcome_store: OutcomeStore | None = None
 _session_store: SessionStore | None = None
 _lesson_store: LessonStore | None = None
 
+# The directory writes are trusted to come from. None until `load_session_root`
+# runs, and when the client gave none: then no write is proven to be outside the
+# restricted tree. Its verdict is never kept, only the value.
+_SESSION_ROOT: str | None = None
+
+
+def load_session_root() -> None:
+    """Read once, at `axon serve` start, never from a caller's argument."""
+    global _SESSION_ROOT
+    _SESSION_ROOT = (
+        os.environ.get("AXON_SESSION_ROOT", "").strip()
+        or os.environ.get("CLAUDE_PROJECT_DIR")
+        or None
+    )
+
 
 def _get_outcome_store() -> OutcomeStore:
     global _outcome_store
@@ -425,6 +440,18 @@ async def axon_record_lesson(
     client's lessons cannot land in another's database. Returns the new
     lesson's id.
     """
+    return await _record_lesson_impl(kind, triggers, mistake, tell, fix, source)
+
+
+async def _record_lesson_impl(
+    kind: str,
+    triggers: list[str],
+    mistake: str,
+    tell: str,
+    fix: str,
+    source: str,
+) -> str:
+    """The body of `axon_record_lesson`; `axon seed-lessons` calls it directly."""
     create = LessonCreate(
         kind=kind,
         triggers=triggers,
@@ -713,6 +740,7 @@ async def axon_health() -> str:
 
 
 def main() -> None:
+    load_session_root()
     mcp.run()
 
 

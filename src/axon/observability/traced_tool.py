@@ -4,13 +4,17 @@ import asyncio
 import hashlib
 import inspect
 import logging
+import os
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from functools import wraps
+from pathlib import Path
 from typing import Any, Literal
 
+from axon import identity
+from axon.identity import Containment
 from axon.observability.trace_store import TracePayload, TraceRecorder, TraceStore
 
 logger = logging.getLogger(__name__)
@@ -134,23 +138,106 @@ def _summarize_args(bound: inspect.BoundArguments) -> TracePayload:
     return payload
 
 
-def _process_arguments(
+def _bind(
     sig: inspect.Signature, args: tuple, kwargs: dict
-) -> tuple[TracePayload, Any]:
-    """Bind args, summarize them, and extract the ctx value.
+) -> inspect.BoundArguments | None:
+    """The call's arguments with defaults applied.
 
-    Returns (arg_payload, raw_ctx_value). Raw ctx is returned unprocessed
-    so the caller can run its own coercion / warning. If bind_partial
-    rejects the call (e.g. unexpected kwarg), we return empty payload and
-    None ctx — the wrapped function will then raise the real TypeError
-    when the caller forwards the args to it.
+    None if bind_partial rejects the call (e.g. unexpected kwarg): the wrapped
+    function will raise the real TypeError when the caller forwards the args.
     """
     try:
         bound = sig.bind_partial(*args, **kwargs)
         bound.apply_defaults()
     except TypeError:
+        return None
+    return bound
+
+
+def _process_arguments(bound: inspect.BoundArguments | None) -> tuple[TracePayload, Any]:
+    """Summarize the bound args and extract the ctx value.
+
+    Returns (arg_payload, raw_ctx_value). Raw ctx is returned unprocessed
+    so the caller can run its own coercion / warning.
+    """
+    if bound is None:
         return {}, None
     return _summarize_args(bound), bound.arguments.get("ctx")
+
+
+def _redact_locations(payload: TracePayload) -> TracePayload:
+    """The payload of a call that is not shown to be outside the restricted tree:
+    no repo, no project and no value that looks like a path."""
+    redacted: TracePayload = {}
+    for name, value in payload.items():
+        if isinstance(value, str) and name in _ARG_VALUE_ALLOWLIST and (
+            name in ("repo", "project") or "/" in value
+        ):
+            redacted[f"{name}_len"] = len(value)
+            redacted[f"{name}_sha8"] = _sha8(value)
+        else:
+            redacted[name] = value
+    return redacted
+
+
+def _worst(*verdicts: Containment) -> Containment:
+    for verdict in (Containment.IN, Containment.UNCLEAR):
+        if verdict in verdicts:
+            return verdict
+    return Containment.OUT
+
+
+def _place_verdict(place: str) -> Containment:
+    """A place writes come from: in the tree, or holding the tree inside it."""
+    return _worst(identity.workspace_verdict(place), identity.contains_restricted_root(place))
+
+
+def _repo_verdicts(bound: inspect.BoundArguments | None, bases: list[str]) -> list[Containment]:
+    """Each path-like `repo` the call names, read as `_resolve_repo` reads it."""
+    from axon.mcp.server import _is_path_like
+
+    arguments = bound.arguments if bound is not None else {}
+    values = [arguments.get("repo")]
+    payload = arguments.get("payload")
+    if isinstance(payload, dict):
+        values.append(payload.get("repo"))
+    verdicts = []
+    for value in values:
+        if value is None:
+            continue
+        place = value if isinstance(value, Path) else str(value).strip()
+        if isinstance(place, Path) or (place and _is_path_like(place)):
+            verdicts += [identity.workspace_verdict(place, base=base) for base in bases]
+    return verdicts
+
+
+def mcp_write_verdict(bound: inspect.BoundArguments | None) -> Containment:
+    """Where a write call runs: the worst of the session root, the process cwd and
+    each path-like `repo`. What cannot be proven is `UNCLEAR`. Never raises."""
+    try:
+        if identity.named_restricted_root() is None:
+            return Containment.OUT
+        from axon.mcp import server
+
+        bases: list[str] = []
+        verdicts: list[Containment] = []
+        session = server._SESSION_ROOT
+        if session is not None and os.path.isabs(session) and os.path.isdir(session):
+            verdicts.append(_place_verdict(session))
+            if verdicts[-1] is not Containment.UNCLEAR:
+                bases.append(session)
+        else:
+            verdicts.append(Containment.UNCLEAR)
+        try:
+            cwd = os.getcwd()
+        except OSError:
+            verdicts.append(Containment.UNCLEAR)
+        else:
+            verdicts.append(_place_verdict(cwd))
+            bases.append(cwd)
+        return _worst(*verdicts, *_repo_verdicts(bound, bases))
+    except Exception:  # unproven is restricted
+        return Containment.UNCLEAR
 
 
 def _estimate_tokens(result: Any) -> int:
@@ -210,7 +297,8 @@ def traced_tool(
         async def wrapper(*args: Any, **kwargs: Any) -> Any:
             trace_store = _resolve_store(store)
             trace_id = uuid.uuid4().hex
-            arg_payload, raw_ctx = _process_arguments(sig, args, kwargs)
+            bound = _bind(sig, args, kwargs)
+            arg_payload, raw_ctx = _process_arguments(bound)
             ctx_str = _coerce_ctx(raw_ctx, tool_name=tool_name)
 
             recorder = trace_store.recorder(
@@ -218,6 +306,11 @@ def traced_tool(
                 caller=f"mcp.{tool_name}",
                 ctx=ctx_str,
             )
+
+            # before the first record: a call in the tree leaves no path in it
+            tree = mcp_write_verdict(bound) if risk != "read" else Containment.OUT
+            if tree is not Containment.OUT:
+                arg_payload = _redact_locations(arg_payload)
 
             invoke_payload: TracePayload = {"risk": risk}
             invoke_payload.update(arg_payload)
@@ -227,11 +320,18 @@ def traced_tool(
             if risk != "read":
                 policy = _resolve_policy()
                 policy_decision = policy.decide_tool_action(
-                    risk=risk, ctx=ctx_str
+                    risk=risk, ctx=ctx_str, tree=tree
                 )
                 recorder.append_policy_decision(policy_decision)
                 if not policy_decision.allowed:
-                    from axon.policy.core import PolicyDenied
+                    from axon.policy.core import PolicyDenied, ReasonCode
+
+                    if policy_decision.reason_code is ReasonCode.DENY_RESTRICTED_TREE_WRITE:
+                        from axon.store.privacy_skips import record_privacy_skip
+
+                        record_privacy_skip(
+                            "mcp_write", "denied" if tree is Containment.IN else "unclear"
+                        )
 
                     exc = PolicyDenied(policy_decision)
                     recorder.append_stage(
