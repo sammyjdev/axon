@@ -82,6 +82,54 @@ def test_without_the_gate_set_a_session_of_unknown_workspace_is_imported(
     assert _reason(tmp_path) is None
 
 
+def _unresolvable(case: str, root: Path) -> str:
+    """A cwd under `root` that `Path.resolve` may refuse to resolve."""
+    if case == "nul":
+        return f"{root}/x\x00"
+    if case == "surrogate":
+        return f"{root}/x\ud800"
+    loop = root / "loop"
+    try:
+        loop.symlink_to(loop)
+    except OSError:
+        pytest.skip("this machine cannot create symlinks")
+    return str(loop)
+
+
+UNRESOLVABLE = ["loop", "nul", "surrogate"]
+
+
+@pytest.mark.parametrize("line", ["first", "later"])
+@pytest.mark.parametrize("case", UNRESOLVABLE)
+async def test_an_unresolvable_cwd_skips_the_transcript(case, line, restricted, tmp_path):
+    bad = _unresolvable(case, restricted)
+    outside = str(tmp_path / "personal")
+    first = bad if line == "first" else outside
+    lines = [{"type": "session_meta", "payload": {"id": "cx-u", "cwd": first}}]
+    if line == "later":
+        lines.append({"type": "turn_context", "payload": {"cwd": bad}})
+    path = tmp_path / "r.jsonl"
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+
+    result = await importer.import_transcript(path, None, dry_run=True)
+
+    assert result.skipped == "restricted cwd"
+    # the check behind the SessionEnd, compact and session-save gates
+    assert importer.transcript_is_restricted(path, outside) is True
+
+
+@pytest.mark.parametrize("case", UNRESOLVABLE)
+def test_an_unresolvable_recorded_workspace_is_skipped(case, restricted, tmp_path):
+    workspaces = [_unresolvable(case, restricted)]
+    assert _reason(tmp_path, workspaces=workspaces) == "restricted cwd"
+
+
+def test_a_declared_workspace_of_an_unknown_user_is_skipped(restricted, monkeypatch, tmp_path):
+    # Windows guesses a sibling home for `~other` unless USERNAME differs from it
+    monkeypatch.setenv("USERNAME", "someone-else")
+    assert _reason(tmp_path, declared="~no_such_user_f04/x") == "restricted cwd"
+
+
 def _declare_root(identity: Path, value: str) -> None:
     identity.write_text(
         identity.read_text(encoding="utf-8").replace('"none"', f"'{value}'"),
