@@ -87,6 +87,47 @@ jobs:
       - name: pytest (whole suite)
         run: python3 -m pytest -q
 
+  # F0.4b C29: the bind-mount tests need a user namespace, which Ubuntu's AppArmor
+  # restriction refuses. The profile below is the only privileged step: it is
+  # loaded into a disposable runner, permits user namespaces for `unshare` only,
+  # and has the name of the profile upstream ships for it, so it also replaces
+  # that one if the image carries it. tests/config/test_ci_mount_job.py pins this.
+  mount-containment-native:
+    name: mount-containment-native
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: install project + dev deps
+        run: pip install -e ".[dev]"
+      - name: allow user namespaces for unshare
+        run: |
+          find /etc/apparmor.d -iname '*unshare*'
+          find /proc/sys/kernel -name 'apparmor_restrict*' -print -exec cat {} +
+          cat > "$RUNNER_TEMP/unshare.apparmor" <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+
+          profile unshare /usr/bin/unshare flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          sudo apparmor_parser --replace "$RUNNER_TEMP/unshare.apparmor"
+      - name: probe the mapped namespace and a bind mount inside it
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe"
+          unshare --user --map-root-user --mount --propagation private sh -c 'mkdir -p "$1/a" "$1/b" && mount --bind "$1/a" "$1/b"' sh "$RUNNER_TEMP/probe"
+          findmnt -T "$RUNNER_TEMP"
+          findmnt -T "${TMPDIR:-/tmp}"
+          findmnt -T "$GITHUB_WORKSPACE"
+
   audit:
     name: pip-audit
     runs-on: ubuntu-latest
