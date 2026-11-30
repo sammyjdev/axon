@@ -43,7 +43,7 @@ Red: one run per call.
 
 **C6** - `_get_db_path` is gone and `resolve_dsn("default")` equals the test's `AXON_PG_URL` (AC 6) [new A1]
 Proof: run suite | test_the_outcome_store_follows_the_active_dsn PASSED
-Proof: run suite | test_get_db_path_is_gone PASSED
+Proof: run suite | test_the_db_path_seam_is_gone PASSED
 Red: `_get_db_path` in `pb.py` and `__main__.py`; no `resolve_dsn`.
 
 ### S2 - schema in migrations, digest keys
@@ -95,7 +95,7 @@ Red: no guard; the stand-in accepts a connection.
 
 **C14** - The `_get_*_store` seams return the protocols of `open_store("default")` and the fixtures keep testing what they test (AC 14) [new A5]
 Proof: run suite | test_seams_wrap_open_store PASSED
-Proof: run suite | test_record_tool_failure_creates_the_table_on_a_fresh_database PASSED
+Proof: run suite | test_a_tool_failure_lands_in_the_table_from_a_cold_schema PASSED
 Red: the seams build stores directly.
 
 **C15** - Each of the 11 Linux connect paths to the stand-in port is refused before it connects, and `import uvloop` raises `ImportError` (AC 15) [new A6]
@@ -106,10 +106,10 @@ Proof: run suite | test_every_connect_path_is_refused[selector_create_connection
 Proof: run suite | test_every_connect_path_is_refused[selector_sock_connect] PASSED
 Proof: run suite | test_every_connect_path_is_refused[asyncpg_connect] PASSED
 Proof: run suite | test_every_connect_path_is_refused[asyncpg_create_pool] PASSED
-Proof: run suite | test_every_connect_path_is_refused[psycopg_connect] PASSED
-Proof: run suite | test_every_connect_path_is_refused[psycopg_connection_connect] PASSED
-Proof: run suite | test_every_connect_path_is_refused[psycopg_async_connect] PASSED
-Proof: run suite | test_every_connect_path_is_refused[psycopg2_connect] PASSED
+Proof: run suite | test_every_connect_path_is_refused[psycopg_connect] SKIPPED
+Proof: run suite | test_every_connect_path_is_refused[psycopg_connection_connect] SKIPPED
+Proof: run suite | test_every_connect_path_is_refused[psycopg_async_connect] SKIPPED
+Proof: run suite | test_every_connect_path_is_refused[psycopg2_connect] SKIPPED
 Proof: run suite | test_uvloop_is_blocked PASSED
 Red: each path connects (1 accepted).
 
@@ -189,9 +189,72 @@ Red: the step came first (plan); break: the step removed from `full-suite`.
 - state transitions: C8, C11
 - observability: C13, C19, C20
 
+## Runs
+
+Base B: `096c0ef9727c3b245419150accbeea712eb1af6a`. Every run below merged into B. Run 46316840745 on B
+(push, 9 of 9 jobs green) had no preflight step; from cba6dcd on, both pytest jobs printed
+`ss exit=0 stdout=[] stderr=[]` in every run, except the full-suite job of 6f7aed3, whose break
+removes that step. GitHub expires logs; copies with their sha256 are in the builder's evidence folder.
+
+| # | Commit | Run | Full suite | What it proves |
+| --- | --- | --- | --- | --- |
+| 00 | 096c0ef | 46316840745 | 2324 passed, 3 skipped, 3 deselected | baseline |
+| 01 | cba6dcd | 46321256029 | 2324 passed, 3 skipped, 3 deselected | preflight step, counts equal to B |
+| 02 | 170374d | 46321714598 | 2330 passed, 3 skipped | C1 green before any production edit |
+| 03 | a5ccd62 | 46322296511 | 6 failed, 2324 passed | C1 deliberate breaks: exactly its 6 tests; reverted in 41196ae |
+| 04 | fc51783 | 46322659133 | 62 failed, 2341 passed | red of C12, C13, C15-C24 |
+| 05 | ae69cc4 | 46323212225 | 2 failed, 2411 passed | the guard; the 2 failures are test faults (see differences) |
+| 06 | 54e279a | 46323770934 | 2413 passed, 7 skipped | C12, C13, C15-C25 green, 0 refusals counted in the session |
+| 07 | e151f73 | 46324268084 | 2 failed | finder only: both preloaded cases, spy 1, 0 accepts |
+| 08 | 9dd9181 | 46324662936 | 1 failed | no psycopg2 wrapper at install: `[psycopg2]`, spy 1, 0 accepts |
+| 09 | 6f7aed3 | 46325186939 | 1 failed | no preflight in `full-suite`: C25 names that job, also in py3.11 and py3.12 |
+| 10 | 5016bcc | 46325696039 | 41 failed, 2413 passed | red of C2-C11 and C14 |
+| 11 | 3fe4c03 | 46326310655 | 40 failed, 2414 passed | the same red, with the HTTP count and the lessons route failing for their own reason |
+| 12 | 61d2382 | 46326884019 | 2 failed, 2452 passed | first implementation; the 2 failures are one exact row without the new column |
+| 13 | 178e477 | 46327526147 | 2456 passed, 7 skipped, 3 deselected | all green, 9 of 9 jobs |
+| 14 | 83fccd8 | 46328122958 | 1 failed, 2455 passed | one line per test (`-vv`); both preloaded ids 2 passed, 0 skipped; the skip mark fails `test_both_preloaded_cases_always_run` |
+| 15 | 3172ce2 | 46328982670 | 88 failed, 2368 passed | break: `open_store` resolves the lessons DSN; `test_open_does_not_resolve_lessons_dsn` fails |
+
+The final head's run is in the pull request and in the builder's result, since this file is in it.
+The 7 skips: matplotlib, the published lesson corpus and the canonical ROUTER.md (the 3 of B) and the
+4 optional real `psycopg`/`psycopg2` cases of C15. None is marked `pg` or `http`.
+
+Guard start-up, from the full-suite warning: `sitecustomize` 3.4 to 5.4 ms cumulative. Not proven
+here: `axon --help` under 0.2 s with the guard (skipped under `CI`, plan Proof route).
+
+Inventory of the live port at B: 15 lines in 7 files, and one bare number in
+`tests/config/test_compose_file.py`; all moved to `REAL_DB_PORT` or to another port. The sensor
+catches the integer and the whole number in any string or bytes.
+
+Tests with no red of their own (guards): `test_both_preloaded_cases_always_run` (run 14),
+`test_open_does_not_resolve_lessons_dsn` (run 15), `test_no_test_targets_the_real_port` and the
+other static checks (planted sources inside each test), `test_preflight_script_fails_closed` (its
+stand-ins), C25 as a whole (run 09).
+
+Differences from the plan's text, for review:
+
+- Build steps 4 and 5 were implemented in one commit (61d2382), after one red (10, 11).
+- The inline DDL that moved is migration `0011_moved_inline_tables`; the plan names only 0009 and 0010.
+- `open_store` takes an extra keyword, `migrate=False`, for `backfill --dry-run`, which must not migrate.
+- A database that is down does not fail the open: the first operation reports it, as before. A newer
+  schema fails the open. Servers bound their startup open to 5 s and start anyway.
+- On the legacy lessons route a lesson operation now needs the identity database too, to read its
+  route. Guessing the route could write where other processes do not read.
+- `ensure_schema()`/`init()` stay on the Postgres classes for the store tests; they only call the runner.
+- The hooks keep one answer to a store they cannot use (spool or skip), also for a newer schema; every
+  other command and both servers end with exit 2.
+- `summary_digest` of a keyed row follows the summary it shows, so a re-upgrade changes nothing.
+- The skip at collection is turned into a failure in `pytest_make_collect_report`, not in
+  `pytest_collectreport`: there the report can still be changed for every later reader.
+- The guard also refuses `0.0.0.0`, `::`, a host that does not resolve, a libpq target with no host or
+  with a service and no port, on a guarded port.
+- `pool` case of C15: `min_size=0` and one `acquire`, because asyncpg's pool also dials on its own.
+- `AXON_NETGUARD_PARENT_SESSION` is the count file itself; it is removed at process exit.
+- `axon adr add` and the MCP session store no longer create an empty `<engine>/data` folder.
+
 ## Handoff
 
-- **Settled mid-build:** none
+- **Settled mid-build:** see `## Runs`, differences
 - **Dispatched:** none
 - **Boundary:** none
 - **Abandoned:** none
