@@ -1,10 +1,10 @@
 # F1.1a storage protocols checks
 
 Build: `ruff check src`; `python3 -m compileall -q src`
-Run suite: `python3 -m pytest tests/characterization tests/storage tests/activity/test_service_protocol.py tests/mcp/test_server_store_lifecycle.py tests/http/test_serve_http_lifecycle.py tests/store/test_lessons_route.py tests/store/test_digest_keys.py tests/store/test_pg_migrations.py tests/test_docs_storage.py tests/test_ci_no_silent_skips.py tests/test_no_live_database.py tests/test_store_seams.py tests/test_suite_never_writes_to_the_live_store.py tests/config/test_runtime_pg.py tests/config/test_ci_preflight.py tests/observability/test_traced_tool_failure_persists.py -v -rs`
+Run suite: `python3 -m pytest tests/characterization tests/storage tests/activity/test_service_protocol.py tests/mcp/test_server_store_lifecycle.py tests/http/test_serve_http_lifecycle.py tests/store/test_lessons_route.py tests/store/test_digest_keys.py tests/store/test_pg_migrations.py tests/test_docs_storage.py tests/test_ci_no_silent_skips.py tests/test_no_live_database.py tests/test_store_seams.py tests/test_suite_never_writes_to_the_live_store.py tests/config/test_runtime_pg.py tests/config/test_ci_preflight.py tests/observability/test_traced_tool_failure_persists.py tests/test_dotenv_under_guard.py tests/hooks/test_context_lesson_store.py tests/hooks/test_context_lesson_catalogue.py -v -rs`
 Plan: `.specs/features/f1-1a-protocols/plan.md`
 
-25 checks in 4 slices · 6 one-way doors · 0 open, of which 0 block
+34 checks in 5 slices · 6 one-way doors · 0 open, of which 0 block
 
 Check ids are the plan's local numbers; the bracket gives the criterion's own label. Nothing on this page is run on the builder's machine (plan, Proof route): `Run suite` and `Build` are read from this pull request's CI jobs, and `check_proofs.py` is not run. Red is the tests-only commit of each build step. The run on B (46316840745) had no preflight step: its safety is the disposable runner, and no preflight evidence is claimed for it.
 
@@ -165,33 +165,96 @@ Proof: run suite | test_pytest_jobs_run_preflight PASSED
 Proof: run suite | test_preflight_script_fails_closed PASSED
 Red: the step came first (plan); break: the step removed from `full-suite`.
 
+### S4 - fix round of review 6105751422
+
+These checks are criteria 1-9 of the fix plan (`pr251-review-fixes`, sha256 b617b890, approved in the plan
+copy), marked `(fix N)`. The amendments A1-A5 are in the plan copy's last section.
+
+**C26** - `docs/storage.md` holds one section `Upgrading past migration 0009` before `Code downgrade after 0009`, with its five points, says lesson operations on the `legacy` route need the main database, and says only AXON from this change on refuses a newer schema (fix 1)
+Proof: run suite | test_0009_upgrade_section PASSED
+Proof: run suite | test_legacy_lessons_need_the_main_database PASSED
+Proof: run suite | test_only_this_version_on_refuses_a_newer_schema PASSED
+Red: no such heading and no such sentences.
+
+**C27** - With `AXON_TEST_NETGUARD=1`, importing `axon.config.runtime` calls `load_dotenv` 0 times and leaves `AXON_PG_URL` and `AXON_LESSONS_PG_URL` unset; without it, 2 calls as before (fix 2)
+Proof: run suite | test_no_env_file_is_read_under_the_guard PASSED
+Red: the child makes 2 calls and prints the stand-in's DSNs.
+
+**C28** - With `AXON_CONFIG` unset, blank or relative, `resolve_dsn("default")` returns `AXON_PG_URL` whatever `./axon.toml` or `./prometheus.toml` say; an absolute path, also after `~`, applies the table; `docs/storage.md` says so and names the three scripts (fix 3)
+Proof: run suite | test_a_folder_file_names_no_dsn[axon.toml] PASSED
+Proof: run suite | test_a_folder_file_names_no_dsn[prometheus.toml] PASSED
+Proof: run suite | test_a_relative_axon_config_names_no_dsn PASSED
+Proof: run suite | test_the_dsn_table_is_documented_as_axon_config_only PASSED
+Proof: run suite | test_the_dsn_comes_from_the_default_identity PASSED
+Red: the folder file's variable wins in all three cases; the docs say `axon.toml` can name one.
+
+**C29** - While a store of `open_process_store` is held on the running loop, `process_store()` returns that object and reads no config file or DSN variable, also after a failed first open, until `close_process_store`; `StoreSchemaTooNew` drops the hold (fix 4)
+Proof: run suite | test_a_held_store_reads_no_config_file PASSED
+Proof: run suite | test_a_held_store_ignores_another_dsn_until_closed PASSED
+Proof: run suite | test_a_newer_schema_drops_the_hold_and_a_down_database_does_not PASSED
+Proof: run suite | test_one_open_per_process PASSED
+Red: `TOMLDecodeError` from `process_store()`, and a second store for the changed variable.
+
+**C30** - `_truncate_all` raises `GuardedTruncateRefused` before importing `asyncpg`, with 0 accepted connections and 0 counted refusals, for a guarded port given by the `port` query parameter or by `PGPORT`; the message names host and port, never the password (fix 5)
+Proof: run suite | test_truncate_all_refuses_a_port_given_outside_the_authority[query] PASSED
+Proof: run suite | test_truncate_all_refuses_a_port_given_outside_the_authority[pgport] PASSED
+Red: no `GuardedTruncateRefused`; the connect is tried and the audit hook stops it (1 refusal).
+
+**C31** - `update_context_file` with a store that has a `bound_store` reads the lesson catalogue from `bound_store.lessons` and calls `process_store()` 0 times; without one it calls it 1 time, as before (fix 6)
+Proof: run suite | test_the_catalogue_comes_from_the_bound_store PASSED
+Proof: run suite | test_a_machine_without_the_lessons_dsn_still_gets_its_context_file PASSED
+Red: `process_store()` is called 1 time and the bound store's lesson is absent.
+
+**C32** - 0 modules under `src/axon/` outside `src/axon/store/` construct `SessionStore`, `FailureStore`, `OutcomeStore` or a `Postgres*Repository`, or call `ensure_schema` or `migrate_database` (fix 7)
+Proof: run suite | test_nothing_outside_store_reaches_the_old_schema_path PASSED
+Red: none by design (true at 154cf5a). Break: one such call planted in `hooks/file_bridge.py`; the test names file and line.
+
+**C33** - On a store newer than the code, `session-save`, `session-hook` and `compact-hook` exit 0, write 1 spool file and leave the database as it was; the post-commit git hook exits 0, captures no decision, writes the lesson draft file and leaves the database as it was (fix 8)
+Proof: run suite | test_session_hooks_spool_and_change_nothing[session-save] PASSED
+Proof: run suite | test_session_hooks_spool_and_change_nothing[session-hook] PASSED
+Proof: run suite | test_session_hooks_spool_and_change_nothing[compact-hook] PASSED
+Proof: run suite | test_the_git_hook_captures_nothing PASSED
+Proof: run suite | test_schema_too_new PASSED
+Proof: run suite | test_a_server_refuses_to_start PASSED
+Red: none by design (today's behaviour). Break: `StoreSchemaTooNew` re-raised in `_save_session_memory_with_spool` and in the git hook's handler; all four cases fail.
+
+**C34** - This file records these checks and runs, its Linux connect paths row names the 4 `psycopg` ids as skipped, and the pull request's description names D1, D2 and `0009` instead of saying that no output or behaviour changes (fix 9)
+Proof: walk - read the row and the pull request's description on the final head (Vera, Rita); no test
+Red: none - text only.
+
 ## Coverage
 
 | Set (size) | Member -> proof | Unproven |
 | --- | --- | --- |
 | acceptance criteria (25) | `1` C1 · `2` C2 · `3` C3 · `4` C4 · `5` C5 · `6` C6 · `7` C7 · `8` C8 · `9` C9 · `10` C10 · `11` C11 · `12` C12 · `13` C13 · `14` C14 · `15` C15 · `16` C16 · `17` C17 · `18` C18 · `19` C19 · `20` C20 · `21` C21 · `22` C22 · `23` C23 · `24` C24 · `25` C25 | - |
 | one-way doors (6) | `3 store identity` C4 · `5 schema contract` C7 · `14 digest migration` C10 · `14 downgrade` C11 · `16 lessons route` C8 · `17 test guard` C13 | - |
-| Linux connect paths (11) | `socket_connect` C15 · `socket_connect_ex` C15 · `create_connection` C15 · `selector_create_connection` C15 · `selector_sock_connect` C15 · `asyncpg_connect` C15 · `asyncpg_create_pool` C15 · `psycopg_connect` C15 · `psycopg_connection_connect` C15 · `psycopg_async_connect` C15 · `psycopg2_connect` C15 | - |
+| Linux connect paths (11) | `socket_connect` C15 · `socket_connect_ex` C15 · `create_connection` C15 · `selector_create_connection` C15 · `selector_sock_connect` C15 · `asyncpg_connect` C15 · `asyncpg_create_pool` C15 · `psycopg_connect` C15 · `psycopg_connection_connect` C15 · `psycopg_async_connect` C15 · `psycopg2_connect` C15 | skipped in CI, no real driver installed: `psycopg_connect`, `psycopg_connection_connect`, `psycopg_async_connect`, `psycopg2_connect` |
 | preloaded drivers (2) | `psycopg` C23 · `psycopg2` C23 | - |
 | preflight examples (6) | `nothing listens` C25 · `listener` C25 · `stderr` C25 · `exit 1` C25 · `exit 127` C25 · `variable set` C25 | - |
 | lessons route examples (4) | `legacy` C8 · `identity` C8 · `same database` C8 · `unset` C8 | - |
 | inline DDL modules (4) | `decisions` C7 · `failures` C7 · `outcomes` C7 · `lessons (allowed)` C7 | - |
+| fix round criteria (9) | `fix 1` C26 · `fix 2` C27 · `fix 3` C28 · `fix 4` C29 · `fix 5` C30 · `fix 6` C31 · `fix 7` C32 · `fix 8` C33 · `fix 9` C34 | - |
+| upgrade note points (5) | `a which commands` C26 · `b order` C26 · `c table sizes` C26 · `d older saves` C26 · `e no code-only rollback` C26 | - |
+| files that name no DSN (3) | `folder axon.toml` C28 · `folder prometheus.toml` C28 · `relative AXON_CONFIG` C28 | - |
+| held store examples (3) | `invalid TOML` C29 · `another variable` C29 · `after close` C29 | - |
+| truncate port forms (2) | `query` C30 · `pgport` C30 | - |
+| spool or skip on a newer schema (4) | `session-save` C33 · `session-hook` C33 · `compact-hook` C33 · `git post-commit` C33 | - |
 
 ## Swept
 
-- validation: C4, C9, C24
-- failure modes: C9, C22, C25
+- validation: C4, C9, C24, C28, C30
+- failure modes: C9, C22, C25, C29, C33
 - idempotency: C5, C10, C11
-- authorization: n/a - no new data path, permission or credential (plan, Flags)
+- authorization: C28 - a folder's file no longer picks the database; no new permission or credential
 - concurrency: existing - F0.3's advisory lock in `pg_migrations.py`, which `0009` and `0010` run under
-- data lifecycle: C8, C10, C11
-- dependency failure: C1, C13
-- state transitions: C8, C11
+- data lifecycle: C8, C10, C11, C26
+- dependency failure: C1, C13, C29, C31
+- state transitions: C8, C11, C29
 - observability: C13, C19, C20
 
 ## Runs
 
-Base B: `096c0ef9727c3b245419150accbeea712eb1af6a`. Every run below merged into B. Run 46316840745 on B
+Base B: `096c0ef9727c3b245419150accbeea712eb1af6a`. Every run of the first table merged into B. Run 46316840745 on B
 (push, 9 of 9 jobs green) had no preflight step; from cba6dcd on, both pytest jobs printed
 `ss exit=0 stdout=[] stderr=[]` in every run, except the full-suite job of 6f7aed3, whose break
 removes that step. GitHub expires logs; copies with their sha256 are in the builder's evidence folder.
@@ -251,6 +314,53 @@ Differences from the plan's text, for review:
 - `pool` case of C15: `min_size=0` and one `acquire`, because asyncpg's pool also dials on its own.
 - `AXON_NETGUARD_PARENT_SESSION` is the count file itself; it is removed at process exit.
 - `axon adr add` and the MCP session store no longer create an empty `<engine>/data` folder.
+
+### Fix round of review 6105751422
+
+`master` moved to `a254aeef7d03d7ddb2def6f7b9fff0a35cc4baa6` (#252) before this round, so B is that
+commit and its `push` run 46455633888 (9 of 9 jobs green) is the baseline; it has no preflight step.
+Every run below says `Merge <head> into a254aeef...`, and its three pytest jobs print
+`ss exit=0 stdout=[] stderr=[]` and `door 17: 0 refused connection attempt(s)`.
+
+| # | Commit | Run | Full suite | What it proves |
+| --- | --- | --- | --- | --- |
+| 16 | a254aee (B) | 46455633888 | 2324 passed, 3 skipped, 3 deselected | baseline |
+| 17 | 255f974 | 46458534761 | 14 failed, 2461 passed, 7 skipped, 3 deselected | red of C26-C31; C32 and C33 pass; py3.11 and py3.12: 1 failed (C31), 252 passed |
+| 18 | 0732d29 | 46459746211 | 2475 passed, 7 skipped, 3 deselected | the fix: 9 of 9 jobs green; py3.11 and py3.12: 253 passed |
+| 19 | 496e901 | 46460992448 | 5 failed, 2470 passed, 7 skipped, 3 deselected | break of C32 and C33: exactly its 5 tests |
+| 20 | c4d42b8 | 46461992236 | 2475 passed, 7 skipped, 3 deselected | the revert (empty diff against 0732d29): 9 of 9 jobs green |
+
+CI runs the suite with `-q -rs`, which prints no line for a passing test. A test of these checks is
+read as passed from three things: it failed by name in run 17 or 19, it is in no failure and no skip
+of runs 18 and 20, and the total of those runs is the 2456 of the head before this round plus the 19
+new tests.
+
+Failure of each red (run 17): C26 no such heading and sentences; C27 the child printed `2` calls and
+the stand-in's DSNs; C28 the folder file's DSN in its three cases, and the docs words absent; C29
+`TOMLDecodeError`, and a second store in two tests; C30 `LiveDatabaseGuardError` with 1 counted
+refusal for `query` and for `pgport` (`asyncpg` read the port as the plan said); C31
+`process_store()` called 1 time.
+
+Failure of each break (run 19): C32 `src/axon/hooks/file_bridge.py:135 SessionStore`; C33
+`session-save` exit 2, `session-hook` and `compact-hook` exit 0 with 0 spool files, the git hook
+exit 1 with `StoreSchemaTooNew`.
+
+The 7 skips are the same as before: matplotlib, the published lesson corpus, the canonical
+ROUTER.md and the 4 real `psycopg`/`psycopg2` cases of C15.
+
+Notes of this round, for review:
+
+- F5, F6/D2 and D1 are amendments A3, A4 and A5 of the plan copy; they settle the notes above on
+  `ensure_schema()`, the legacy lessons route and the hooks. F9, F10 and the duplicate test helper
+  are left for F1.1b.
+- The control child of C27 runs without `AXON_TEST_NETGUARD`, to show the 2 calls of today; it only
+  imports `axon.config.runtime`.
+- `validate_checks.py` passed with 0 errors before any code of this round. On this final file it
+  reports 1 error, by design: the Linux connect paths row names its 4 skipped ids in `Unproven`
+  (fix 9), where the validator wants `-`.
+- Not proven: `?host=127.0.0.1:<port>` is not read by the libpq parser, so `_truncate_all` leaves it
+  to the connect hooks; C33 runs the post-commit git hook, not post-merge; `serve-http --reload` on a
+  newer schema.
 
 ## Handoff
 
