@@ -501,6 +501,7 @@ print(json.dumps(module._drive(module, int(port))))
 """
 
 
+@pytest.mark.skipif(False, reason="break")
 @pytest.mark.parametrize("name", ["psycopg", "psycopg2"])
 def test_preloaded_modules_are_wrapped(name: str, stand_in: _StandIn, tmp_path: Path):
     """Synthetic drivers, so the two cases need no driver and never skip."""

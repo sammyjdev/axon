@@ -112,7 +112,7 @@ jobs:
           CI: "1"
         # C29 of F0.4b runs in mount-containment-native, which allows its namespace.
         run: >-
-          python3 -m pytest -q -rs
+          python3 -m pytest -q -rs -vv
           --deselect tests/identity/test_mount_containment_linux.py::test_bind_alias_denies_each_surface
           --deselect tests/identity/test_mount_containment_linux.py::test_nested_alias_and_reverse_root
           --deselect tests/identity/test_mount_containment_linux.py::test_disjoint_same_mount_control
