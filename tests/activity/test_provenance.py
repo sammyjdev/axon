@@ -9,7 +9,7 @@ pytestmark = pytest.mark.pg
 pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer
 
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 from axon.mcp import server
 from axon.store.session_store import SessionStore
 
@@ -49,10 +49,7 @@ async def store(tmp_path: Path) -> AsyncGenerator[SessionStore, None]:
 @pytest.fixture(autouse=True)
 def _patch_env(store: SessionStore, pg_setup: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "_get_session_store", lambda: store)
-    # Patch _RUNTIME entirely because it is a frozen dataclass
-    import dataclasses
-    new_runtime = dataclasses.replace(server._RUNTIME, pg_url=pg_setup)
-    monkeypatch.setattr(server, "_RUNTIME", new_runtime)
+    monkeypatch.setenv("AXON_PG_URL", pg_setup)
 
 async def test_explicit_activity_reference_resolves_from_memory_record(pg_setup: str) -> None:
     out = await server.axon_capture_event(

@@ -17,7 +17,7 @@ import asyncpg
 import pytest
 
 from axon.activity.models import ActivityEvent, ActivitySession
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 from axon.core.decision import Decision
 from axon.hooks import file_bridge
 from axon.hooks.file_bridge import refresh_context_for_cwd, update_context_file

@@ -11,6 +11,8 @@ from axon.store.pending import DrainResult, _pending_paths
 from axon.store.session_id import normalize_session_id
 
 if TYPE_CHECKING:
+    from axon.store.opening import Store
+
     # pg_decision_repository imports ADR from this module.
     from axon.store.pg_decision_repository import InjectableDecisions
 
@@ -74,6 +76,11 @@ class SessionStore:
         self._repo_init_lock = asyncio.Lock()
         self._decision_repo = None
         self._session_repo = None
+        self.bound_store: "Store | None" = None
+
+    def bind_store(self, store: "Store") -> None:
+        """Serve from the repositories of a store that `open_store` made."""
+        self.bound_store = store
 
     async def init(self) -> None:
         """No-op: the Postgres repositories ensure their own schema lazily on
@@ -134,6 +141,8 @@ class SessionStore:
     # ── Decisions ─────────────────────────────────────────────────────────────
 
     async def _decisions(self):
+        if self._decision_repo is None and self.bound_store is not None:
+            self._decision_repo = self.bound_store.decisions
         if self._decision_repo is None:
             async with self._repo_init_lock:
                 if self._decision_repo is None:
@@ -146,6 +155,8 @@ class SessionStore:
         return self._decision_repo
 
     async def _sessions(self):
+        if self._session_repo is None and self.bound_store is not None:
+            self._session_repo = self.bound_store.session_rows
         if self._session_repo is None:
             async with self._repo_init_lock:
                 if self._session_repo is None:
@@ -233,6 +244,9 @@ class SessionStore:
             await self._decision_repo.close()
         if self._session_repo is not None and hasattr(self._session_repo, "close"):
             await self._session_repo.close()
+        if self.bound_store is not None:
+            self._decision_repo = self._session_repo = None
+            await self.bound_store.close()
 
     async def drain_pending(self) -> DrainResult:
         """Drain ``.axon/pending/`` into the DB (dec-112).

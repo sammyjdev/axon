@@ -50,11 +50,10 @@ def _resolve_failure_store():
     """The FailureStore for tool failures, or None when Postgres is not
     configured. Indirection kept so tests can substitute a sink - and so a
     missing DSN degrades to "no diagnostics" rather than an import error."""
-    from axon.config.runtime import load_runtime_config
-    from axon.store.failure_store import FailureStore
+    from axon.store import process_store
 
-    dsn = getattr(load_runtime_config(), "pg_url", None)
-    return FailureStore(dsn=dsn) if dsn else None
+    store = process_store()
+    return store.failures if store.dsn else None
 
 
 async def _record_tool_failure(*, tool_name: str, ctx: str, exc: Exception) -> None:
@@ -67,14 +66,8 @@ async def _record_tool_failure(*, tool_name: str, ctx: str, exc: Exception) -> N
             return
         from axon.store.failure_store import FailureRecord
 
-        # init() is what runs the CREATE TABLE IF NOT EXISTS, and nothing else on
-        # this path calls it: the only other caller is ExpansionService, which is
-        # constructed nowhere in src/. Without this every failure hit
-        # UndefinedTableError and was swallowed by the except below, so the
-        # feature persisted nothing on any real install while its tests - which
-        # all substitute a sink for the store - stayed green.
-        await store.init()
-
+        # The store migrates before its first connection, so the table is there even on
+        # a database nothing else has opened yet.
         await store.save_failure(
             FailureRecord(
                 project="axon",

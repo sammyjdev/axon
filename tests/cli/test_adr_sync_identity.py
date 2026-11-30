@@ -23,7 +23,6 @@ def test_file_gate_routes_to_work(_identity_declared, monkeypatch, tmp_path):
         "_RUNTIME",
         types.SimpleNamespace(vault_root=vault, engine_root=tmp_path / "engine"),
     )
-    monkeypatch.setattr("axon.cli.pb._get_db_path", lambda: tmp_path / "axon.db")
     monkeypatch.setattr("axon.store.session_store.SessionStore", _FakeStore)
 
     result = CliRunner().invoke(pb.app, ["adr", "sync", "--project", "projx"])

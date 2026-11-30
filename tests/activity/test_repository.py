@@ -9,7 +9,7 @@ pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer
 
 from axon.activity.models import ActivityEvent, SourceCursor
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 
 
 @pytest.fixture(scope="module")

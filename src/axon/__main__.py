@@ -20,6 +20,7 @@ from pathlib import Path
 
 import typer
 
+from axon.cli.store_errors import StoreErrorGroup
 from axon.identity import IdentityMissingError, displayed_identity_path, load_identity
 
 
@@ -34,6 +35,7 @@ def _is_loopback(host: str) -> bool:
 
 app = typer.Typer(
     name="axon",
+    cls=StoreErrorGroup,
     help="AXON — same context, any AI coding agent.",
     no_args_is_help=True,
     add_completion=False,
@@ -202,12 +204,22 @@ def serve_http(
         raise typer.Exit(1)
 
     typer.echo(f"Starting AXON HTTP server on http://{host}:{port}/dashboard")
-    uvicorn.run(
-        "axon.http.app:app",
-        host=host,
-        port=port,
-        reload=reload,
-    )
+    try:
+        uvicorn.run(
+            "axon.http.app:app",
+            host=host,
+            port=port,
+            reload=reload,
+        )
+    except SystemExit:
+        # uvicorn reports a failed startup as an exit code; a store this AXON must not
+        # touch ends the command like every other one.
+        from axon.store import process_open_error
+
+        error = process_open_error()
+        if error is None:
+            raise
+        raise error from None
 
 
 @app.command()
@@ -311,11 +323,10 @@ def status(
     repo: str = typer.Option(None, "--repo", help="Repo name (default: cwd basename)"),
 ) -> None:
     """Show the current repo, its decision count, and the latest decision."""
-    from axon.cli.pb import _get_db_path
     from axon.core.repo_identity import repo_identity
+    from axon.store import open_store
     from axon.store.pending import read_spool_refusals, spool_refusals_path
     from axon.store.privacy_skips import status_line
-    from axon.store.session_store import SessionStore
 
     repo_name = repo or repo_identity()
 
@@ -340,12 +351,9 @@ def status(
     typer.echo(status_line())
 
     async def _decisions():
-        store = SessionStore(_get_db_path())
-        await store.init()
-        try:
-            return await store.find_decisions_by_repo(repo_name, limit=20)
-        finally:
-            await store.close()
+        async with open_store("default") as opened:
+            await opened.sessions.init()
+            return await opened.sessions.find_decisions_by_repo(repo_name, limit=20)
 
     decisions = asyncio.run(_decisions())
     typer.echo(f"repo: {repo_name}")
@@ -366,7 +374,6 @@ def export(
     require_identity_or_exit()
     from datetime import date
 
-    from axon.cli.pb import _get_db_path
     from axon.core.repo_identity import repo_identity
     from axon.obsidian.discovery import discover_vault
     from axon.obsidian.exporter import (
@@ -374,7 +381,7 @@ def export(
         export_architecture_doc,
         export_project_summary,
     )
-    from axon.store.session_store import SessionStore
+    from axon.store import open_store
 
     vault = discover_vault()
     if vault is None:
@@ -384,12 +391,9 @@ def export(
     repo_name = repo or repo_identity()
 
     async def _decisions():
-        store = SessionStore(_get_db_path())
-        await store.init()
-        try:
-            return await store.find_decisions_by_repo(repo_name, limit=100)
-        finally:
-            await store.close()
+        async with open_store("default") as opened:
+            await opened.sessions.init()
+            return await opened.sessions.find_decisions_by_repo(repo_name, limit=100)
 
     decisions = asyncio.run(_decisions())
     if not decisions:
@@ -425,10 +429,9 @@ def rekey_repo(
     is provably reachable in CHECKOUT, so nothing is guessed. Rows are updated
     in place, never deleted.
     """
-    from axon.cli.pb import _get_db_path
     from axon.core.decision import Decision
     from axon.core.repo_identity import repo_identity
-    from axon.store.session_store import SessionStore
+    from axon.store import open_store
 
     if apply and not only_key and not all:
         typer.echo("Refusing to move rows: pass --only-key or --all with --apply.", err=True)
@@ -466,9 +469,9 @@ def rekey_repo(
         )
 
     async def _run() -> None:
-        store = SessionStore(_get_db_path())
-        await store.init()
-        try:
+        async with open_store("default") as opened:
+            store = opened.sessions
+            await store.init()
             # ponytail: one cat-file per row (~350 rows, one-off).
             # --batch-check on stdin if it ever matters.
             for decision in await store.all_decisions():
@@ -490,8 +493,6 @@ def rekey_repo(
                             {**decision.model_dump(mode="python"), "repo": target}
                         )
                     )
-        finally:
-            await store.close()
 
     asyncio.run(_run())
     for decision_id, source in moved:

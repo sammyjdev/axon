@@ -19,7 +19,6 @@ def test_app_with_no_args_shows_help():
 
 
 def test_doctor_runs_and_reports_presence(monkeypatch, tmp_path):
-    monkeypatch.setattr("axon.cli.pb._get_db_path", lambda: tmp_path / "axon.db")
     monkeypatch.setenv("AXON_ENGINE", str(tmp_path))
     monkeypatch.setenv("AXON_DATA_ROOT", str(tmp_path))
     result = runner.invoke(app, ["doctor"])
@@ -33,7 +32,6 @@ def test_doctor_runs_and_reports_presence(monkeypatch, tmp_path):
 
 
 def test_doctor_supports_ci_mode(monkeypatch, tmp_path):
-    monkeypatch.setattr("axon.cli.pb._get_db_path", lambda: tmp_path / "axon.db")
     monkeypatch.setenv("AXON_ENGINE", str(tmp_path))
     monkeypatch.setenv("AXON_DATA_ROOT", str(tmp_path))
     result = runner.invoke(app, ["doctor", "--ci"])

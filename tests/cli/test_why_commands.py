@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import replace
 
 import pytest
 from typer.testing import CliRunner
@@ -15,8 +14,7 @@ import asyncpg  # noqa: E402
 from testcontainers.postgres import PostgresContainer  # noqa: E402
 
 from axon.__main__ import app as cli_app  # noqa: E402
-from axon.activity.repository import PostgresActivityRepository  # noqa: E402
-from axon.cli import pb  # noqa: E402
+from axon.store.pg_activity_repository import PostgresActivityRepository  # noqa: E402
 from tests.activity.test_commit_links import _git, _seed  # noqa: E402
 
 runner = CliRunner()
@@ -52,7 +50,6 @@ def dsn(pg_dsn, monkeypatch):
         await con.close()
 
     asyncio.run(_reset())
-    monkeypatch.setattr(pb, "_RUNTIME", replace(pb._RUNTIME, pg_url=pg_dsn))
     monkeypatch.setenv("AXON_PG_URL", pg_dsn)
     return pg_dsn
 

@@ -39,7 +39,6 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tree:
     signal_commit(init_repo(tree.T / "repo"))
     monkeypatch.chdir(tree.T / "repo")
     monkeypatch.setattr("axon.store.session_store.SessionStore", _StoreDown)
-    monkeypatch.setattr("axon.hooks.git_event.SessionStore", _StoreDown)
     return tree
 
 

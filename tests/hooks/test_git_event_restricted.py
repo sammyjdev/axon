@@ -39,7 +39,7 @@ def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tree:
 
 @pytest.fixture
 def no_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(git_event, "SessionStore", forbidden("SessionStore"))
+    monkeypatch.setattr("axon.store.session_store.SessionStore", forbidden("SessionStore"))
     monkeypatch.setattr(git_event, "_default_store", forbidden("the store"))
 
 

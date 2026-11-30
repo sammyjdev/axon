@@ -22,16 +22,12 @@ def import_transcript_step(transcript_path: str, cwd: str) -> None:
     """Database down: the cursor stays put and the next import (the next
     session end, or a backfill) reads the same lines again - nothing is lost."""
     from axon.activity.importer import import_transcript
-    from axon.activity.repository import PostgresActivityRepository
-    from axon.config.runtime import load_runtime_config
+    from axon.store import open_store
 
     async def _run() -> None:
-        repo = PostgresActivityRepository(load_runtime_config().pg_url)
-        try:
-            await repo.ensure_schema()
-            await import_transcript(Path(transcript_path), repo)
-        finally:
-            await repo.close()
+        async with open_store("default") as store:
+            await store.ready()
+            await import_transcript(Path(transcript_path), store.activity)
 
     asyncio.run(_run())
 
@@ -39,17 +35,14 @@ def import_transcript_step(transcript_path: str, cwd: str) -> None:
 def link_commits_step(transcript_path: str, cwd: str) -> None:
     """A commit the lookup misses now is linked later by `axon activity link-commits --all`."""
     from axon.activity.commit_links import link_commits
-    from axon.activity.repository import PostgresActivityRepository
-    from axon.config.runtime import load_runtime_config
+    from axon.store import open_store
 
     async def _run() -> None:
-        repo = PostgresActivityRepository(load_runtime_config().pg_url)
-        try:
-            await repo.ensure_schema()
+        async with open_store("default") as store:
+            await store.ready()
+            repo = store.activity
             for session_id in await repo.session_ids_for_transcript(str(Path(transcript_path))):
                 await link_commits(repo, session_id)
-        finally:
-            await repo.close()
 
     asyncio.run(_run())
 

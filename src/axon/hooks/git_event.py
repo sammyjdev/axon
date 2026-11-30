@@ -67,9 +67,9 @@ def _detect_agent() -> str:
 
 
 def _default_store() -> SessionStore:
-    from axon.config.runtime import load_runtime_config
+    from axon.store import open_store
 
-    return SessionStore(db_path=load_runtime_config().data_root / "axon.db")
+    return open_store("default").sessions
 
 
 # git exports these to a hook; each is a location too. GIT_PREFIX is the folder the

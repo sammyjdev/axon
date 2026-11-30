@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from axon.models.lesson import LessonRecord
-from axon.store.lessons import LessonStore
+from axon.store.protocols import LessonRepository
 
 CorpusEntry = dict[str, Any]
 
@@ -84,7 +84,7 @@ async def seed_corpus(
     path: Path,
     record: Callable[..., Awaitable[str]],
     *,
-    store: LessonStore,
+    store: LessonRepository,
 ) -> list[str]:
     """Upsert each entry of the corpus at ``path`` into ``store``, by ``source``.
 

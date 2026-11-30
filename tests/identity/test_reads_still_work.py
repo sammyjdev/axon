@@ -63,7 +63,7 @@ def test_reads_without_identity(no_identity, monkeypatch, tmp_path, argv, expect
         return None
 
     monkeypatch.setattr("axon.store.session_store.SessionStore", _Store)
-    monkeypatch.setattr("axon.activity.repository.PostgresActivityRepository", _Activity)
+    monkeypatch.setattr("axon.store.pg_activity_repository.PostgresActivityRepository", _Activity)
     monkeypatch.setattr("axon.activity.why.explain", explain)
     monkeypatch.setattr("axon.activity.conversations.search_conversations", no_hits)
     monkeypatch.setattr("axon.mcp.server._probe_postgres", no_probe)

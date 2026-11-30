@@ -8,15 +8,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import asyncpg
 
 from axon.core.decision import Decision
 from axon.identity import require_identity
+from axon.store.pg_migrations import apply_pg_migrations
 from axon.store.session_store import ADR
+
+if TYPE_CHECKING:
+    from axon.store.opening import Store
 
 #: Advisory lock key that serialises new-decision inserts ("axondec1").
 _DECISION_ID_LOCK = 0x61786F6E64656331
@@ -54,11 +60,18 @@ class PostgresDecisionRepository:
         self._dsn = dsn
         self._pool: asyncpg.Pool | None = None
         self._pool_lock = asyncio.Lock()
+        self._open_first: Callable[[], Awaitable[None]] | None = None
+
+    def bind_store(self, store: Store) -> None:
+        """Let the store that owns this open the database before the first connection."""
+        self._open_first = store.ready
 
     async def _ensure_pool(self) -> asyncpg.Pool:
         if self._pool is None:
             async with self._pool_lock:
                 if self._pool is None:
+                    if self._open_first is not None:
+                        await self._open_first()
                     self._pool = await asyncpg.create_pool(
                         self._dsn, init=_init_conn, min_size=1, max_size=5
                     )
@@ -67,47 +80,7 @@ class PostgresDecisionRepository:
     async def ensure_schema(self) -> None:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            await con.execute(
-                """
-                CREATE TABLE IF NOT EXISTS decisions (
-                    id          text PRIMARY KEY,
-                    frontmatter jsonb NOT NULL,
-                    body        text,
-                    vault_path  text,
-                    created_at  timestamptz NOT NULL
-                )
-                """
-            )
-            await con.execute(
-                "CREATE INDEX IF NOT EXISTS ix_decisions_fm ON decisions USING gin (frontmatter)"
-            )
-            await con.execute(
-                """
-                CREATE TABLE IF NOT EXISTS adr (
-                    id         bigserial PRIMARY KEY,
-                    project    text NOT NULL,
-                    title      text NOT NULL,
-                    context    text NOT NULL,
-                    decision   text NOT NULL,
-                    rationale  text NOT NULL,
-                    created_at timestamptz NOT NULL
-                )
-                """
-            )
-            await con.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS uq_adr_project_title_created"
-                " ON adr (project, title, created_at)"
-            )
-            # A column declared inline in CREATE TABLE IF NOT EXISTS never reaches an
-            # EXISTING table, so the retrofit has to be its own statement - same reason the
-            # unique index below is separate. Do not "tidy" this into the CREATE body.
-            # Existing rows backfill to 'llm-inferred': provenance was never recorded, so it
-            # cannot be recovered, and over-labelling a human ADR is far cheaper than passing
-            # a poisoned inferred one off as authored.
-            await con.execute(
-                "ALTER TABLE adr ADD COLUMN IF NOT EXISTS"
-                " provenance text NOT NULL DEFAULT 'llm-inferred'"
-            )
+            await apply_pg_migrations(con)
 
     async def save_decision(self, decision: Decision) -> None:
         require_identity(record=False)

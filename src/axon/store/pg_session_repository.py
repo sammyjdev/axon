@@ -1,12 +1,16 @@
 """Postgres-backed SessionRepository (dec-121 step 3, wave 4). Plain columns;
 a session memory with a session id is upserted on it (#187); other memory and
-note inserts use ON CONFLICT natural-key dedup (not bare RETURNING id);
+note inserts use ON CONFLICT natural-key dedup on a stored sha256 digest of the text
+(not bare RETURNING id, F1.1a);
 code_change/session use ON CONFLICT PK upsert; no SQLite-lock fallback."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import asyncpg
 
@@ -20,17 +24,26 @@ from axon.store._session_columns import (
 from axon.store.pg_migrations import apply_pg_migrations
 from axon.store.session_store import CodeChange, SessionMemory, SessionNote
 
+if TYPE_CHECKING:
+    from axon.store.opening import Store
+
+
+def text_digest(text: str) -> str:
+    """The content key of a note or a memory: the same on every backend, in Python."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 _MEMORY_SELECT = f"SELECT {', '.join(SESSION_MEMORY_SELECT)} FROM session_memory"  # noqa: S608
 
 # A keyed row keeps one snapshot per kind, each the greatest by its own data, so
 # the stored row does not depend on the order the snapshots arrive in. Parameters:
-# $1 project, $2 summary, $3 raw_turns, $4 created_at, $5 session_id. A row of
-# another project is never updated: the statement then returns no id.
+# $1 project, $2 summary, $3 raw_turns, $4 created_at, $5 session_id, $6 the digest
+# of the summary. A row of another project is never updated: the statement then returns no id.
 _UPSERT_COMPACT = """
 INSERT INTO session_memory
-    (project, summary, raw_turns, created_at, session_id,
+    (project, summary, raw_turns, created_at, session_id, summary_digest,
      compact_summary, compact_created_at)
-VALUES ($1, $2, $3, $4, $5, $2, $4)
+VALUES ($1, $2, $3, $4, $5, $6, $2, $4)
 ON CONFLICT (session_id) WHERE session_id IS NOT NULL DO UPDATE SET
     compact_summary = CASE
         WHEN session_memory.compact_created_at IS NULL
@@ -63,9 +76,9 @@ _NEWER_DIGEST = """
 
 _UPSERT_DIGEST = f"""
 INSERT INTO session_memory
-    (project, summary, raw_turns, created_at, session_id,
+    (project, summary, raw_turns, created_at, session_id, summary_digest,
      digest_summary, digest_raw_turns, digest_created_at)
-VALUES ($1, $2, $3, $4, $5, $2, $3, $4)
+VALUES ($1, $2, $3, $4, $5, $6, $2, $3, $4)
 ON CONFLICT (session_id) WHERE session_id IS NOT NULL DO UPDATE SET
     digest_summary = CASE WHEN {_NEWER_DIGEST}
         THEN EXCLUDED.digest_summary ELSE session_memory.digest_summary END,
@@ -90,6 +103,7 @@ UPDATE session_memory SET
     raw_turns = CASE WHEN {_DIGEST_SHOWN} THEN digest_raw_turns ELSE 0 END,
     created_at = CASE WHEN {_DIGEST_SHOWN} THEN digest_created_at ELSE compact_created_at END
 WHERE session_id = $1 AND project = $2
+RETURNING summary
 """  # noqa: S608 - only the constant condition above is interpolated
 
 
@@ -98,11 +112,18 @@ class PostgresSessionRepository:
         self._dsn = dsn
         self._pool: asyncpg.Pool | None = None
         self._pool_lock = asyncio.Lock()
+        self._open_first: Callable[[], Awaitable[None]] | None = None
+
+    def bind_store(self, store: Store) -> None:
+        """Let the store that owns this open the database before the first connection."""
+        self._open_first = store.ready
 
     async def _ensure_pool(self) -> asyncpg.Pool:
         if self._pool is None:
             async with self._pool_lock:
                 if self._pool is None:
+                    if self._open_first is not None:
+                        await self._open_first()
                     self._pool = await asyncpg.create_pool(self._dsn, min_size=1, max_size=5)
         return self._pool
 
@@ -121,12 +142,14 @@ class PostgresSessionRepository:
             if mem.session_id is not None:
                 return await self._upsert_session_memory(con, mem)
             new_id = await con.fetchval(
-                "INSERT INTO session_memory (project, summary, raw_turns, created_at)"
-                " VALUES ($1, $2, $3, $4)"
-                " ON CONFLICT (project, md5(summary), raw_turns, created_at)"
+                "INSERT INTO session_memory"
+                " (project, summary, raw_turns, created_at, summary_digest)"
+                " VALUES ($1, $2, $3, $4, $5)"
+                " ON CONFLICT (project, summary_digest, raw_turns, created_at)"
                 " WHERE session_id IS NULL DO NOTHING"
                 " RETURNING id",
                 mem.project, mem.summary, mem.raw_turns, mem.created_at,
+                text_digest(mem.summary),
             )
             if new_id is None:
                 new_id = await con.fetchval(
@@ -147,9 +170,14 @@ class PostgresSessionRepository:
             row_id = await con.fetchval(
                 statement,
                 mem.project, mem.summary, mem.raw_turns, mem.created_at, mem.session_id,
+                text_digest(mem.summary),
             )
             if row_id is not None:
-                await con.execute(_SHOW_PICK, mem.session_id, mem.project)
+                shown = await con.fetchval(_SHOW_PICK, mem.session_id, mem.project)
+                await con.execute(
+                    "UPDATE session_memory SET summary_digest = $2 WHERE id = $1",
+                    row_id, text_digest(shown),
+                )
                 return row_id
             # the session id belongs to another project's row, which stays as it is
             return await con.fetchval(
@@ -185,11 +213,11 @@ class PostgresSessionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             new_id = await con.fetchval(
-                "INSERT INTO session_note (project, body, created_at)"
-                " VALUES ($1, $2, $3)"
-                " ON CONFLICT (project, md5(body), created_at) DO NOTHING"
+                "INSERT INTO session_note (project, body, created_at, body_digest)"
+                " VALUES ($1, $2, $3, $4)"
+                " ON CONFLICT (project, body_digest, created_at) DO NOTHING"
                 " RETURNING id",
-                note.project, note.body, note.created_at,
+                note.project, note.body, note.created_at, text_digest(note.body),
             )
             if new_id is None:
                 new_id = await con.fetchval(

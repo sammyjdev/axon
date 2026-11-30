@@ -15,7 +15,7 @@ from axon.activity.adapters.agy import build_agy_session
 from axon.activity.adapters.claude_code import parse_claude_code_session
 from axon.activity.adapters.codex import parse_codex_session
 from axon.activity.agy_runner import AgyRunResult
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 from axon.activity.service import ActivityService
 
 

@@ -30,7 +30,7 @@ def dsn() -> str:
 async def _seed(dsn: str) -> None:
     """One made-up row in every table AXON writes today."""
     from axon.activity.models import ActivityEvent, ActivitySession, SourceCursor
-    from axon.activity.repository import PostgresActivityRepository
+    from axon.store.pg_activity_repository import PostgresActivityRepository
     from axon.core.decision import Decision
     from axon.store.failure_store import FailureRecord, FailureStore
     from axon.store.outcome_store import OutcomeRecord, OutcomeStore

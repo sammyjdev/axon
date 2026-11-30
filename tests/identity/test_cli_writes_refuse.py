@@ -38,7 +38,7 @@ _COMMANDS: dict[str, tuple[list[str], str]] = {
 
 _COLLABORATORS = (
     "axon.store.session_store.SessionStore",
-    "axon.activity.repository.PostgresActivityRepository",
+    "axon.store.pg_activity_repository.PostgresActivityRepository",
     "axon.activity.agy_runner.run_agy",
     "axon.activity.importer.import_transcript",
     "axon.activity.importer.is_restricted",
@@ -181,7 +181,7 @@ def test_flag_dependent_commands(no_identity, monkeypatch, world, argv, exit_cod
             )
 
     monkeypatch.setattr("axon.store.session_store.SessionStore", _Store)
-    monkeypatch.setattr("axon.activity.repository.PostgresActivityRepository", _Activity)
+    monkeypatch.setattr("axon.store.pg_activity_repository.PostgresActivityRepository", _Activity)
     monkeypatch.setattr("axon.activity.service.ActivityService", _Service)
     (world.dir.parent / "engine").mkdir()
     values = {"repo": world.repo, "dir": world.dir}

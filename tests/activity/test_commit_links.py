@@ -12,7 +12,7 @@ from testcontainers.postgres import PostgresContainer
 
 from axon.activity.commit_links import extract_commits, link_commits
 from axon.activity.models import ActivityEvent, ActivitySession
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 
 
 def _claude_call(call_id: str, command: str) -> dict:

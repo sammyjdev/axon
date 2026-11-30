@@ -67,7 +67,6 @@ def _setup(monkeypatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(
         pb, "_RUNTIME", types.SimpleNamespace(vault_root=vault, engine_root=engine)
     )
-    monkeypatch.setattr("axon.cli.pb._get_db_path", lambda: tmp_path / "axon.db")
     monkeypatch.setattr("axon.store.session_store.SessionStore", _FakeStore)
     return vault
 
@@ -122,7 +121,6 @@ def _setup_without_manifest(monkeypatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(
         pb, "_RUNTIME", types.SimpleNamespace(vault_root=vault, engine_root=engine)
     )
-    monkeypatch.setattr("axon.cli.pb._get_db_path", lambda: tmp_path / "axon.db")
     monkeypatch.setattr("axon.store.session_store.SessionStore", _FakeStore)
     return vault
 

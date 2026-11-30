@@ -471,11 +471,16 @@ def _isolate_axon_engine(
         # what the "non-Postgres environments still run" note above intends.
         monkeypatch.setenv("AXON_PG_URL", _UNREACHABLE_PG_URL)
 
+    # A store is resolved from AXON_PG_URL on each open, but one test's process store
+    # must not serve the next (F1.1a).
+    if "axon.store.opening" in sys.modules:
+        process = sys.modules["axon.store.opening"]._Process
+        for name in ("store", "loop", "open_error"):
+            monkeypatch.setattr(process, name, None)
+
     # Best-effort redirect of the two module-level TraceStore singletons.
     # Import lazily so this conftest doesn't force a load when a test only
     # needs unrelated subsystems.
-    import sys
-
     if "axon.mcp.server" in sys.modules:
         from axon.observability.trace_store import TraceStore as _TS
 
@@ -505,14 +510,6 @@ def _isolate_axon_engine(
                 _CTS(SimpleNamespace(data_root=engine_dir / "data")),
             )
 
-        # Fourth module with the same shape, and the first one that reached the
-        # database rather than a file: `_outcome_store` is built from
-        # `_RUNTIME.pg_url` as it stood when the module loaded, so the
-        # AXON_PG_URL set above never reached it and `axon_record_outcome` wrote
-        # into the operator's live store. It did - on 2026-09-13 the real
-        # `outcome_record` held 21 rows keyed `outcome_target`, the tmp_path
-        # fixture repo of tests/mcp/test_repo_resolution.py.
-        #
         # Replace the whole RuntimeConfig, never mutate it: it is frozen.
         if hasattr(srv, "_RUNTIME"):
             import dataclasses as _dc
@@ -520,8 +517,6 @@ def _isolate_axon_engine(
             monkeypatch.setattr(
                 srv, "_RUNTIME", _dc.replace(srv._RUNTIME, pg_url=os.environ["AXON_PG_URL"])
             )
-        if hasattr(srv, "_outcome_store"):
-            monkeypatch.setattr(srv, "_outcome_store", None)
         # What `axon serve` learned from one test's environment must not decide
         # the next test's writes (F0.4b door 5).
         if hasattr(srv, "_SESSION_ROOT"):

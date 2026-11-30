@@ -201,7 +201,7 @@ def forbid_mcp_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         monkeypatch.setattr(server, name, forbidden(name))
     monkeypatch.setattr(
-        "axon.activity.repository.PostgresActivityRepository", forbidden("activity repository")
+        "axon.store.pg_activity_repository.PostgresActivityRepository", forbidden("activity repository")
     )
 
 
@@ -222,7 +222,7 @@ def record_mcp_stores(monkeypatch: pytest.MonkeyPatch, vault: Path | None = None
     monkeypatch.setattr(server, "update_context_file", context_file)
     monkeypatch.setattr(server, "discover_vault", lambda: vault)
     monkeypatch.setattr(
-        "axon.activity.repository.PostgresActivityRepository", lambda *_a, **_kw: recorder
+        "axon.store.pg_activity_repository.PostgresActivityRepository", lambda *_a, **_kw: recorder
     )
     return recorder
 
@@ -358,7 +358,7 @@ def transcript_surfaces(
     (claude_dir / "t.jsonl").write_bytes(path.read_bytes())
     with monkeypatch.context() as patch:
         patch.setattr(
-            "axon.activity.repository.PostgresActivityRepository", lambda *_a, **_kw: backfilled
+            "axon.store.pg_activity_repository.PostgresActivityRepository", lambda *_a, **_kw: backfilled
         )
         out = runner.invoke(
             app,

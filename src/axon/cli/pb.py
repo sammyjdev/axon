@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
 import typer
 
 from axon import identity as capture_identity
+from axon.cli.store_errors import StoreErrorGroup
 from axon.config.runtime import load_runtime_config, work_projects
 from axon.context.registry import VALID_CONTEXTS
 from axon.identity import (
@@ -27,9 +29,11 @@ from axon.identity import (
     restricted_root_is_configured,
     write_identity,
 )
+from axon.store.errors import schema_too_new
 
 app = typer.Typer(
     name="axon",
+    cls=StoreErrorGroup,
     help="AXON CLI — segundo cérebro do Sammy",
     no_args_is_help=True,
 )
@@ -64,10 +68,6 @@ _CONFIGURE_MEMORY_OPTIONS = ("light", "full")
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _get_db_path() -> Path:
-    return _RUNTIME.db_path
 
 
 def _resolve_ctx(ctx: str | None, require_work_confirmation: bool = True) -> str | None:
@@ -277,15 +277,12 @@ def doctor(
     presence_lines += ["", "## Liveness"]
 
     async def _latest_decision_ts():
-        from axon.store.session_store import SessionStore
+        from axon.store import open_store
 
-        store = SessionStore(_get_db_path())
-        await store.init()
-        try:
-            # timestamptz as of 0005 - asyncpg returns a datetime already.
-            return await store.latest_decision_ts()
-        finally:
-            await store.close()
+        async with open_store("default") as opened:
+            await opened.sessions.init()
+            # timestamptz as of 0005 - the driver returns a datetime already.
+            return await opened.sessions.latest_decision_ts()
 
     try:
         latest_dec_ts = asyncio.run(_latest_decision_ts())
@@ -299,6 +296,8 @@ def doctor(
             tag = "stale" if latest_dec_ts < stale_cutoff else "ok"
             presence_lines.append(f"- axon captures: {tag} (last {fmt_age(latest_dec_ts)})")
     except Exception as exc:
+        if schema_too_new(exc):
+            raise
         presence_lines.append(f"- axon captures: error ({exc})")
 
     typer.echo("\n".join(presence_lines))
@@ -849,16 +848,16 @@ def _save_note(text: str, command_name: str) -> None:
     require_identity_or_exit()
     _refuse_under_tree(command_name)
     from axon.core.repo_identity import repo_identity
-    from axon.store.session_store import SessionNote, SessionStore
+    from axon.store import open_store
+    from axon.store.session_store import SessionNote
 
     project = repo_identity(os.getcwd())
 
     async def _note() -> None:
-        db = _get_db_path()
-        store = SessionStore(db)
-        await store.init()
-        note = SessionNote(project=project, body=text)
-        await store.save_note(note)
+        async with open_store("default") as opened:
+            store = opened.sessions
+            await store.init()
+            await store.save_note(SessionNote(project=project, body=text))
         typer.echo(f"Nota salva em '{project}': {text[:60]}{'...' if len(text) > 60 else ''}")
 
     asyncio.run(_note())
@@ -867,19 +866,18 @@ def _save_note(text: str, command_name: str) -> None:
 @session_app.command("duplicates")
 def session_duplicates() -> None:
     """Lista memórias de sessão repetidas sem session_id. Não altera nenhuma linha."""
-    from axon.store.session_store import SessionStore
+    from axon.store import open_store
 
     async def _report() -> list[tuple[str, int, list[int]]]:
-        store = SessionStore(_get_db_path())
-        try:
-            await store.init()
-            return await store.duplicate_session_memories()
-        finally:
-            await store.close()
+        async with open_store("default") as opened:
+            await opened.sessions.init()
+            return await opened.sessions.duplicate_session_memories()
 
     try:
         groups = asyncio.run(_report())
     except Exception as exc:
+        if schema_too_new(exc):
+            raise
         typer.echo(f"cannot reach the session store: {exc}", err=True)
         raise typer.Exit(1) from exc
 
@@ -902,11 +900,12 @@ async def _save_session_memory_with_spool(
     *,
     success_msg: str | None = None,
 ) -> None:
-    from axon.store.session_store import SessionStore
+    from axon.store import open_store
 
     try:
-        db = _get_db_path()
-        store = SessionStore(db)
+        # opened by the save itself: a hook has one answer to a store it cannot use
+        opened = open_store("default")
+        store = opened.sessions
         await store.init()
         await store.save_session_memory(mem)
         if success_msg:
@@ -940,6 +939,8 @@ async def _save_session_memory_with_spool(
         await store.drain_pending()
     except Exception as drain_exc:
         typer.echo(f"[axon] drain_pending: {drain_exc}", err=True)
+    with contextlib.suppress(Exception):
+        await opened.close()
 
 
 @app.command("session-save")
@@ -1022,12 +1023,12 @@ def adr_list(
     _resolve_ctx(ctx)
 
     async def _list() -> None:
-        from axon.store.session_store import ADR_INFERRED_NOTICE, SessionStore
+        from axon.store import open_store
+        from axon.store.session_store import ADR_INFERRED_NOTICE
 
-        db = _get_db_path()
-        store = SessionStore(db)
-        await store.init()
-        adrs = await store.get_adrs(project)
+        async with open_store("default") as opened:
+            await opened.sessions.init()
+            adrs = await opened.sessions.get_adrs(project)
         if not adrs:
             typer.echo(f"Nenhum ADR encontrado para projeto '{project}'.")
             return
@@ -1053,7 +1054,8 @@ def adr_add(
     _refuse_under_tree("adr add")
     import datetime
 
-    from axon.store.session_store import ADR, SessionStore
+    from axon.store import open_store
+    from axon.store.session_store import ADR
 
     _resolve_ctx(ctx)
 
@@ -1065,10 +1067,6 @@ def adr_add(
     rationale = typer.prompt("Racional (por que essa opção)")
 
     async def _add() -> None:
-        db = _get_db_path()
-        db.parent.mkdir(parents=True, exist_ok=True)
-        store = SessionStore(db)
-        await store.init()
         adr = ADR(
             project=project,
             title=title,
@@ -1078,7 +1076,9 @@ def adr_add(
             provenance="human",
             created_at=datetime.datetime.now(datetime.UTC),
         )
-        await store.save_adr(adr)
+        async with open_store("default") as opened:
+            await opened.sessions.init()
+            await opened.sessions.save_adr(adr)
         typer.echo(f"ADR salvo: {title}")
 
     asyncio.run(_add())
@@ -1095,7 +1095,8 @@ def adr_sync(
     import datetime
     import json
 
-    from axon.store.session_store import ADR_INFERRED_NOTICE, SessionStore
+    from axon.store import open_store
+    from axon.store.session_store import ADR_INFERRED_NOTICE
 
     vault_root = _RUNTIME.vault_root
 
@@ -1126,43 +1127,43 @@ def adr_sync(
     work = work_projects()
 
     async def _sync() -> None:
-        db = _get_db_path()
-        store = SessionStore(db)
-        await store.init()
+        async with open_store("default") as opened:
+            store = opened.sessions
+            await store.init()
 
-        if project:
-            projects_to_sync = [project]
-        else:
-            projects_to_sync = await store.all_projects()
+            if project:
+                projects_to_sync = [project]
+            else:
+                projects_to_sync = await store.all_projects()
 
-        if not projects_to_sync:
-            typer.echo("Nenhum ADR encontrado.")
-            return
+            if not projects_to_sync:
+                typer.echo("Nenhum ADR encontrado.")
+                return
 
-        synced = 0
-        for proj in projects_to_sync:
-            ctx = "work" if proj.lower() in work else ctx_by_project.get(proj, "personal")
-            adrs_dir = vault_root / ctx / "adrs"
-            adrs_dir.mkdir(parents=True, exist_ok=True)
-            adrs = await store.get_adrs(proj, limit=100)
-            lines = [f"# ADRs — {proj}\n\n_Last synced: {datetime.date.today().isoformat()}_\n"]
-            for adr in adrs:
-                lines.append(f"\n## {adr.title}\n")
-                if getattr(adr, "provenance", "llm-inferred") != "human":
-                    lines.append(f"{ADR_INFERRED_NOTICE}\n")
-                created = adr.created_at.strftime("%Y-%m-%d") if adr.created_at else "N/A"
-                lines.append(f"**Data:** {created}\n")
-                lines.append(
-                    f"**Decisão:** {adr.decision}\n\n**Racional:** {adr.rationale}"
-                    f"\n\n**Contexto:** {adr.context}\n\n---\n"
-                )
-            content = "\n".join(lines)
-            out_path = adrs_dir / f"{proj}.md"
-            out_path.write_text(content, encoding="utf-8")
-            typer.echo(f"  {proj}: {len(adrs)} ADR(s) → {out_path}")
-            synced += 1
+            synced = 0
+            for proj in projects_to_sync:
+                ctx = "work" if proj.lower() in work else ctx_by_project.get(proj, "personal")
+                adrs_dir = vault_root / ctx / "adrs"
+                adrs_dir.mkdir(parents=True, exist_ok=True)
+                adrs = await store.get_adrs(proj, limit=100)
+                lines = [f"# ADRs — {proj}\n\n_Last synced: {datetime.date.today().isoformat()}_\n"]
+                for adr in adrs:
+                    lines.append(f"\n## {adr.title}\n")
+                    if getattr(adr, "provenance", "llm-inferred") != "human":
+                        lines.append(f"{ADR_INFERRED_NOTICE}\n")
+                    created = adr.created_at.strftime("%Y-%m-%d") if adr.created_at else "N/A"
+                    lines.append(f"**Data:** {created}\n")
+                    lines.append(
+                        f"**Decisão:** {adr.decision}\n\n**Racional:** {adr.rationale}"
+                        f"\n\n**Contexto:** {adr.context}\n\n---\n"
+                    )
+                content = "\n".join(lines)
+                out_path = adrs_dir / f"{proj}.md"
+                out_path.write_text(content, encoding="utf-8")
+                typer.echo(f"  {proj}: {len(adrs)} ADR(s) → {out_path}")
+                synced += 1
 
-        typer.echo(f"Sync concluído: {synced} projeto(s).")
+            typer.echo(f"Sync concluído: {synced} projeto(s).")
 
     asyncio.run(_sync())
 
@@ -1427,20 +1428,17 @@ def hooks_status() -> None:
 def pending_drain() -> None:
     """Drain .axon/pending/ into the SessionStore (dec-112)."""
     require_identity_or_exit()
+    from axon.store import open_store
     from axon.store.pending import SpoolNotIgnoredError
-    from axon.store.session_store import SessionStore
 
     async def _drain() -> None:
-        store = SessionStore(_get_db_path())
-        await store.init()
-        try:
-            result = await store.drain_pending()
+        async with open_store("default") as opened:
+            await opened.sessions.init()
+            result = await opened.sessions.drain_pending()
             typer.echo(
                 f"drain: processed={result.processed} "
                 f"quarantined={result.quarantined} retried={result.retried}"
             )
-        finally:
-            await store.close()
 
     try:
         asyncio.run(_drain())
@@ -1589,18 +1587,17 @@ def activity_run(
 
     from axon.activity.adapters.agy import build_agy_session
     from axon.activity.agy_runner import run_agy
-    from axon.activity.repository import PostgresActivityRepository
     from axon.activity.service import ActivityService
+    from axon.store import open_store
 
     async def _run() -> None:
         result = run_agy(model=model, workspace=workspace, prompt=prompt_str)
         source_id = f"agy-{uuid.uuid4()}"
         adapter_res = build_agy_session(result, source_id=source_id)
 
-        repo = PostgresActivityRepository(_RUNTIME.pg_url)
-        try:
-            await repo.ensure_schema()
-            svc = ActivityService(repo)
+        async with open_store("default") as opened:
+            await opened.ready()
+            svc = ActivityService(opened.activity)
             await svc.ingest_events(
                 adapter_res.events, cursor=adapter_res.cursor, sessions=adapter_res.sessions
             )
@@ -1614,8 +1611,6 @@ def activity_run(
                 "coverage": adapter_res.sessions[0].coverage,
             }
             typer.echo(json.dumps(summary))
-        finally:
-            await repo.close()
 
     asyncio.run(_run())
 
@@ -1649,13 +1644,13 @@ def activity_import(
     from axon.activity.export import event_to_jsonl_line
     from axon.activity.importer import import_skip_reason
     from axon.activity.models import ActivityEvent
-    from axon.activity.repository import PostgresActivityRepository
     from axon.activity.service import ActivityService
+    from axon.store import open_store
 
     async def _run() -> None:
-        repo = PostgresActivityRepository(dsn=_RUNTIME.pg_url)
-        await repo.ensure_schema()
-        try:
+        async with open_store("default") as opened:
+            await opened.ready()
+            repo = opened.activity
             service = ActivityService(repo)
             events_by_session: dict[str, list[ActivityEvent]] = defaultdict(list)
             recorded: dict[str, set[str | None]] = defaultdict(set)
@@ -1692,8 +1687,6 @@ def activity_import(
                     }
                 )
             )
-        finally:
-            await repo.close()
 
     asyncio.run(_run())
 
@@ -1701,13 +1694,13 @@ def activity_import(
 @activity_app.command("collect")
 def activity_collect() -> None:
     """Collect pending spool events into the Postgres database."""
-    from axon.activity.repository import PostgresActivityRepository
     from axon.activity.service import ActivityService
+    from axon.store import open_store
 
     async def _run() -> None:
-        repo = PostgresActivityRepository(dsn=_RUNTIME.pg_url)
-        await repo.ensure_schema()
-        try:
+        async with open_store("default") as opened:
+            await opened.ready()
+            repo = opened.activity
             service = ActivityService(repo)
             health = await service.health()
             typer.echo(
@@ -1721,8 +1714,6 @@ def activity_collect() -> None:
                     }
                 )
             )
-        finally:
-            await repo.close()
 
     asyncio.run(_run())
 
@@ -1732,18 +1723,16 @@ def activity_export(
     session_id: Annotated[str, typer.Option("--session", help="Session ID to export")],
 ) -> None:
     """Export the activity timeline of a session as JSONL."""
-    from axon.activity.repository import PostgresActivityRepository
     from axon.activity.service import ActivityService
+    from axon.store import open_store
 
     async def _run() -> None:
-        repo = PostgresActivityRepository(dsn=_RUNTIME.pg_url)
-        await repo.ensure_schema()
-        try:
+        async with open_store("default") as opened:
+            await opened.ready()
+            repo = opened.activity
             service = ActivityService(repo)
             async for line in service.export_activity(session_id):
                 typer.echo(line)
-        finally:
-            await repo.close()
 
     asyncio.run(_run())
 
@@ -1756,23 +1745,18 @@ def activity_search(
     limit: Annotated[int, typer.Option("--limit", help="Max hits to return")] = 10,
 ) -> None:
     """Search past conversations: session, date, project, role and a snippet, newest first."""
-    # Resolved per call, not from the import-time _RUNTIME: that copy kept the
-    # live DSN under the suite's monkeypatched one and the tests wrote to it.
     from axon.activity.conversations import search_conversations
-    from axon.activity.repository import PostgresActivityRepository
+    from axon.store import open_store
 
     if harness and harness not in ("claude-code", "codex", "agy"):
         raise typer.BadParameter("harness must be claude-code, codex, or agy")
 
     async def _run() -> list[str]:
-        repo = PostgresActivityRepository(dsn=load_runtime_config().pg_url)
-        try:
-            await repo.ensure_schema()
+        async with open_store("default") as opened:
+            await opened.ready()
             return await search_conversations(
-                repo, query, project=project, harness=harness, limit=limit
+                opened.activity, query, project=project, harness=harness, limit=limit
             )
-        finally:
-            await repo.close()
 
     hits = asyncio.run(_run())
     typer.echo("\n".join(hits) if hits else f"no conversation matching {query!r}.")
@@ -1791,10 +1775,10 @@ def activity_backfill(
     """Import every transcript (subagents included); safe to run again."""
     if not dry_run:
         require_identity_or_exit()
-    import asyncpg
-
     from axon.activity.importer import ImportResult, import_transcript
-    from axon.activity.repository import PostgresActivityRepository
+    from axon.store import open_store
+    from axon.store.pg_errors import STORE_ERRORS
+    from axon.store.protocols import ActivityRepository
 
     paths = sorted(
         {p for root in (claude_dir, codex_dir) if root.is_dir() for p in root.rglob("*.jsonl")}
@@ -1802,26 +1786,26 @@ def activity_backfill(
     totals: dict[str, dict[str, int]] = {}
 
     async def _run() -> None:
-        repo: PostgresActivityRepository | None = PostgresActivityRepository(
-            load_runtime_config().pg_url
-        )
-        try:
-            if dry_run:
-                # Read-only probe: a dry run must not apply migrations either.
-                await repo.get_cursor(harness="codex", source_id="")
-            else:
-                await repo.ensure_schema()
-        except (OSError, asyncpg.PostgresError) as exc:
-            if not dry_run:
-                raise
-            typer.echo(f"[axon] backfill: no database ({exc}); counting whole files", err=True)
-            await repo.close()
-            repo = None
-        try:
+        # A dry run must not apply migrations either.
+        async with open_store("default", migrate=not dry_run) as opened:
+            repo: ActivityRepository | None = opened.activity
+            try:
+                if dry_run:
+                    # Read-only probe.
+                    await repo.get_cursor(harness="codex", source_id="")
+                else:
+                    await opened.ready()
+            except STORE_ERRORS as exc:
+                if not dry_run:
+                    raise
+                typer.echo(
+                    f"[axon] backfill: no database ({exc}); counting whole files", err=True
+                )
+                repo = None
             for path in paths:
                 try:
                     res = await import_transcript(path, repo, dry_run=dry_run)
-                except (OSError, ValueError, asyncpg.PostgresError) as exc:
+                except (ValueError, *STORE_ERRORS) as exc:
                     # One unreadable file must not stop the rest; its cursor
                     # did not move, so a later run retries it.
                     typer.echo(f"[axon] backfill: {path}: {exc}", err=True)
@@ -1835,9 +1819,6 @@ def activity_backfill(
                 row["sessions"] += res.sessions
                 row["events"] += res.events
                 row["redactions"] += res.redactions
-        finally:
-            if repo is not None:
-                await repo.close()
 
     asyncio.run(_run())
     prefix = "[dry-run] " if dry_run else ""
@@ -1850,18 +1831,16 @@ def activity_show(
     session_id: Annotated[str, typer.Option("--session", help="Session ID to show timeline for")],
 ) -> None:
     """Show the timeline of a session."""
-    from axon.activity.repository import PostgresActivityRepository
     from axon.activity.service import ActivityService
+    from axon.store import open_store
 
     async def _run() -> None:
-        repo = PostgresActivityRepository(dsn=_RUNTIME.pg_url)
-        await repo.ensure_schema()
-        try:
+        async with open_store("default") as opened:
+            await opened.ready()
+            repo = opened.activity
             service = ActivityService(repo)
             events = await service.get_session_timeline(session_id)
             typer.echo(json.dumps([e.model_dump(mode="json") for e in events]))
-        finally:
-            await repo.close()
 
     asyncio.run(_run())
 
@@ -1874,20 +1853,18 @@ def activity_link_commits(
     """Link the commits each stored session produced to that session (idempotent)."""
     require_identity_or_exit()
     from axon.activity.commit_links import link_all_commits, link_commits
-    from axon.activity.repository import PostgresActivityRepository
+    from axon.store import open_store
 
     if (session_id is None) == (not all_sessions):
         raise typer.BadParameter("pass exactly one of --session ID or --all")
 
     async def _run() -> tuple[int, int]:
-        repo = PostgresActivityRepository(dsn=_RUNTIME.pg_url)
-        await repo.ensure_schema()
-        try:
+        async with open_store("default") as opened:
+            await opened.ready()
+            repo = opened.activity
             if all_sessions:
                 return await link_all_commits(repo)
             return 1, await link_commits(repo, session_id)
-        finally:
-            await repo.close()
 
     sessions, added = asyncio.run(_run())
     typer.echo(f"sessions: {sessions}  links added: {added}")
@@ -1897,19 +1874,13 @@ def why(
     target: Annotated[str, typer.Argument(help="A commit (hash, HEAD~1, ...) or a file path")],
 ) -> None:
     """Show the sessions, typed prompts and decisions behind a commit or a file's last commits."""
-    from axon.activity.repository import PostgresActivityRepository
     from axon.activity.why import WhyError, explain
-    from axon.store.session_store import SessionStore
+    from axon.store import open_store
 
     async def _run() -> str:
-        repo = PostgresActivityRepository(dsn=_RUNTIME.pg_url)
-        store = SessionStore(_get_db_path())
-        await repo.ensure_schema()
-        try:
-            return await explain(repo, store, target, cwd=Path.cwd())
-        finally:
-            await repo.close()
-            await store.close()
+        async with open_store("default") as opened:
+            await opened.ready()
+            return await explain(opened.activity, opened.sessions, target, cwd=Path.cwd())
 
     try:
         typer.echo(asyncio.run(_run()))

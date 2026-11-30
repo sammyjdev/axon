@@ -11,7 +11,7 @@ import asyncpg
 import pytest
 
 import axon
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 from axon.identity import IdentityMissingError
 from axon.observability.traced_tool import _summarize_args
 from axon.store.failure_store import FailureStore

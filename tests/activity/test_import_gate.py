@@ -177,7 +177,7 @@ def test_declared_none_imports(source, monkeypatch, tmp_path):
             received.extend(jsonl_line_to_event(line) for line in lines)
             return IngestResult(spooled=0, stored=len(received), warnings=[])
 
-    monkeypatch.setattr("axon.activity.repository.PostgresActivityRepository", Repository)
+    monkeypatch.setattr("axon.store.pg_activity_repository.PostgresActivityRepository", Repository)
     monkeypatch.setattr("axon.activity.service.ActivityService", Service)
     event = ActivityEvent(
         event_id="e1",

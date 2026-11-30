@@ -13,7 +13,7 @@ import asyncpg
 
 from axon.activity import importer
 from axon.activity.importer import import_transcript
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 
 
 @pytest.fixture

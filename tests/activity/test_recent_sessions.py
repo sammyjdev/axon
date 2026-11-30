@@ -11,7 +11,7 @@ pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer
 
 from axon.activity.models import ActivityEvent, ActivitySession
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 
 T0 = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 

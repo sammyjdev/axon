@@ -1,4 +1,3 @@
-import dataclasses
 from datetime import UTC, datetime
 
 import pytest
@@ -11,9 +10,8 @@ pytest.importorskip("httpx")
 pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer
 
-import axon.http.app
 from axon.activity.models import ActivityEvent, ActivitySession
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 from axon.http.app import app
 
 
@@ -42,11 +40,7 @@ async def repo(pg_dsn):
 
 @pytest.fixture
 def client(pg_dsn, repo, monkeypatch):
-    monkeypatch.setattr(
-        axon.http.app,
-        "_RUNTIME",
-        dataclasses.replace(axon.http.app._RUNTIME, pg_url=pg_dsn),
-    )
+    monkeypatch.setenv("AXON_PG_URL", pg_dsn)
     return TestClient(app, base_url="http://127.0.0.1")
 
 

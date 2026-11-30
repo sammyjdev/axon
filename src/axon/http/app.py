@@ -14,9 +14,12 @@ import ipaddress
 import logging
 import os
 import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from axon.config.runtime import load_runtime_config
+from axon.store import close_process_store, open_process_store, process_store
 
 _RUNTIME = load_runtime_config()
 
@@ -37,7 +40,7 @@ SESSION_COOKIE = "axon_dashboard"
 def _presented_token(authorization: str, cookie: str) -> str:
     """The credential from either carrier: Bearer header, or session cookie.
 
-    The browser cannot attach an Authorization header to the ``fetch`` calls
+    The browser cannot add an Authorization header to the ``fetch`` calls
     the dashboard page makes on its own, so a header-only guard leaves the
     dashboard reachable exactly in the configuration the bind guard refuses
     (no token, loopback only). The cookie is set by ``GET /dashboard``, which
@@ -108,11 +111,24 @@ async def _require_bearer_token(
 # FastAPI application
 # ---------------------------------------------------------------------------
 
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """One store for the process, opened and migrated here and not per request."""
+    await open_process_store()
+    try:
+        yield
+    finally:
+        await close_process_store()
+
+
 app = FastAPI(
     title="AXON OpenAI-compatible API",
     description="AXON dashboards and activity API.",
     version="0.1.0",
     dependencies=[Depends(_require_bearer_token)],
+    lifespan=_lifespan,
 )
 
 
@@ -251,15 +267,9 @@ async def promotions_dashboard() -> HTMLResponse:
 _ACTIVITY_API_MAX_LIMIT = 100
 
 async def _get_activity_service():
-    from axon.activity.repository import PostgresActivityRepository  # noqa: PLC0415
     from axon.activity.service import ActivityService  # noqa: PLC0415
 
-    repo = PostgresActivityRepository(_RUNTIME.pg_url)
-    await repo.ensure_schema()
-    try:
-        yield ActivityService(repo)
-    finally:
-        await repo.close()
+    return ActivityService(process_store().activity)
 
 
 @app.get("/api/activity/sessions")
@@ -343,4 +353,6 @@ async def api_activity_health(
     import dataclasses
     
     report = await service.health()
-    return JSONResponse(content=dataclasses.asdict(report))
+    content = dataclasses.asdict(report)
+    content.pop("size_source", None)
+    return JSONResponse(content=content)

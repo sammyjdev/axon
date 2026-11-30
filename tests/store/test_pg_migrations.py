@@ -176,6 +176,16 @@ async def _schema_before_0008(con: asyncpg.Connection, tmp_path: Path, rows: int
         )
 
 
+def _through_0008(tmp_path: Path) -> Path:
+    """The migrations as 0008 left them; 0009 replaces the natural keys it made."""
+    folder = tmp_path / "through0008"
+    folder.mkdir(exist_ok=True)
+    for path in PG_MIGRATIONS_DIR.glob("*.sql"):
+        if path.name < "0009":
+            shutil.copy(path, folder / path.name)
+    return folder
+
+
 async def _recorded(con: asyncpg.Connection) -> int:
     return await con.fetchval("SELECT count(*) FROM schema_version WHERE version=$1", M0008)
 
@@ -191,8 +201,8 @@ async def test_0008_adds_session_id_without_touching_rows(pg_dsn, tmp_path: Path
         before = await con.fetchval(checksum)
         versions = await con.fetchval("SELECT count(*) FROM schema_version")
 
-        await apply_pg_migrations(con, PG_MIGRATIONS_DIR)
-        await apply_pg_migrations(con, PG_MIGRATIONS_DIR)
+        await apply_pg_migrations(con, _through_0008(tmp_path))
+        await apply_pg_migrations(con, _through_0008(tmp_path))
 
         assert await _recorded(con) == 1
         assert await con.fetchval("SELECT count(*) FROM schema_version") == versions + 1
@@ -311,7 +321,7 @@ async def test_0008_rejects_the_old_insert_and_accepts_the_current_one(
         await _schema_before_0008(con, tmp_path)
         assert await con.fetchval(old_insert, *row) is not None
 
-        await apply_pg_migrations(con, PG_MIGRATIONS_DIR)
+        await apply_pg_migrations(con, _through_0008(tmp_path))
 
         with pytest.raises(asyncpg.exceptions.InvalidColumnReferenceError):
             await con.fetchval(old_insert, "p", "another", 1, row[3])
