@@ -50,13 +50,13 @@ Red: the commit is captured.
 Proof: run local | test_order_shared_check_and_fail_closed PASSED
 Red: no check, no skip line.
 
-**C34** - A commit or merge run from a folder in T is skipped, and so is every git hook event of a repository with a working tree that contains T, linked worktrees included; unlistable working trees skip as unclear; another repository is captured (AC 34, added and changed by Sammy 2026-11-29)
+**C34** - A commit or merge run from a folder in T is skipped, and so are, in ordinary git setups, the git hook events of a repository with a working tree that contains T, linked worktrees included (limits in AC 34, examples only); unlistable working trees skip as unclear; another repository is captured (AC 34, added and changed by Sammy 2026-11-29)
 Proof: run local | test_commit_from_restricted_subfolder_is_skipped PASSED
 Proof: run local | test_repository_holding_tree_is_skipped PASSED
 Proof: run local | test_later_rebase_of_skipped_commit_is_skipped PASSED
 Proof: run local | test_unproven_worktrees_are_skipped PASSED
 Proof: run local | test_other_repository_is_captured PASSED
-Proof: `for f in SETUP.md README.md; do test "$(grep -c 'its git hooks capture nothing at all' $f)" = 1 || exit 1; done`
+Proof: `for f in SETUP.md README.md; do test "$(grep -c 'its git hooks are skipped for commits, pulls and rebases in ordinary git setups' $f)" = 1 || exit 1; done`
 Red: the pull, rebase, alias, outside-folder and worktree commits are captured, the unproven cases capture and the grep count is 0; the subfolder and other-repository cases are guards.
 
 **C6** - Outside T capture is as before (AC 6)
