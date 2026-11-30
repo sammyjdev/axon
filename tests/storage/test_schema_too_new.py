@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,3 +80,28 @@ def test_schema_too_new(
             assert result.stderr.splitlines()[-1] == _LINE, argv
 
         assert _everything(dsn) == before
+
+
+@pytest.mark.parametrize("server", [["serve"], ["serve-http", "--port", "0"]], ids=" ".join)
+def test_a_server_refuses_to_start(
+    server: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    with fresh_database() as dsn:
+        monkeypatch.setenv("AXON_PG_URL", dsn)
+        asyncio.run(_open())
+        asyncio.run(
+            execute(
+                dsn, "INSERT INTO schema_version (version, applied_at)"
+                " VALUES ('0999_from_the_future', now())"
+            )
+        )
+        # S603: argv list, no shell; every argument comes from this test
+        # https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true/
+        done = subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "axon", *server],
+            env={**os.environ, "PYTHONUNBUFFERED": "1"}, cwd=tmp_path,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+        )
+
+        assert done.returncode == 2, done.stderr
+        assert done.stderr.splitlines()[-1] == _LINE

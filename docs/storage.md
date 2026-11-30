@@ -5,6 +5,16 @@ migrations; AXON applies the pending ones when it opens the store, each in one
 transaction, and records each file's name without `.sql` in `schema_version`. An AXON
 that is older than the store's schema refuses to open it.
 
+The database is the one `AXON_PG_URL` names. `axon.toml` can name another variable:
+
+```toml
+[storage.postgres.identities.default]
+dsn_env = "MY_AXON_DSN"
+```
+
+Lessons stay in the database `AXON_LESSONS_PG_URL` names, until the store itself says
+otherwise (the `store_meta` row `lessons_location`; nothing writes it yet).
+
 ## Code downgrade after 0009
 
 Migration `0009_digest_natural_keys` is one-way for older code. It replaces the `md5()`

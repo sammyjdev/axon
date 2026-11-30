@@ -76,7 +76,7 @@ class SessionStore:
         self._repo_init_lock = asyncio.Lock()
         self._decision_repo = None
         self._session_repo = None
-        self.bound_store: "Store | None" = None
+        self.bound_store: Store | None = None
 
     def bind_store(self, store: "Store") -> None:
         """Serve from the repositories of a store that `open_store` made."""
