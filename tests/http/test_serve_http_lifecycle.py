@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
+import os
+
 import pytest
 
 pytestmark = [pytest.mark.http, pytest.mark.pg]
@@ -12,8 +15,16 @@ pytest.importorskip("testcontainers.postgres")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from axon.http import app as app_module  # noqa: E402
 from axon.http.app import app  # noqa: E402
 from tests._store_helpers import count_opens  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_import_time_dsn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where the base kept a DSN of its own, so a count is compared and not a connection."""
+    runtime = dataclasses.replace(app_module._RUNTIME, pg_url=os.environ["AXON_PG_URL"])
+    monkeypatch.setattr(app_module, "_RUNTIME", runtime)
 
 
 def test_one_open_per_process(monkeypatch: pytest.MonkeyPatch):

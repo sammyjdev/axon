@@ -31,6 +31,8 @@ def databases(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, str]]:
     with fresh_database() as identity, fresh_database() as lessons:
         monkeypatch.setenv("AXON_PG_URL", identity)
         monkeypatch.setenv("AXON_LESSONS_PG_URL", lessons)
+        # where the base kept a store of an earlier test's database
+        monkeypatch.setattr(server, "_lesson_store", None, raising=False)
         yield identity, lessons
 
 

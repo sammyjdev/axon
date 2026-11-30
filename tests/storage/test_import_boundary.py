@@ -1,4 +1,4 @@
-"""Database drivers stay under `axon/store/` (F1.1a [r4 8]); `_get_db_path` is gone ([new A1])."""
+"""Database drivers stay under `axon/store/` (F1.1a [r4 8]); the CLI's path seam is gone ([new A1])."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def test_no_attach():
     assert found == []
 
 
-def test_get_db_path_is_gone():
+def test_the_db_path_seam_is_gone():
     # put together here, so this file does not hold the name it looks for
     name = "_get" + "_db_path"
 
