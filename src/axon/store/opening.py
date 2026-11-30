@@ -117,6 +117,9 @@ class Store:
             self.lessons_location = await pg_migrations.open_database(
                 self.dsn, migrate=self._migrate
             )
+            from axon.store.lessons import resolve_lessons_dsn
+
+            resolve_lessons_dsn()
             self._ready = True
 
     async def ping(self) -> None:
