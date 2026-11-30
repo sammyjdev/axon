@@ -694,6 +694,38 @@ def test_truncate_refusal_is_independent_of_hooks(
     assert _attempt(lambda: coroutine.send(None)) == "GuardedTruncateRefused"
 
 
+@pytest.mark.parametrize("form", ["query", "pgport"])
+def test_truncate_all_refuses_a_port_given_outside_the_authority(
+    form: str, stand_in: _StandIn, monkeypatch: pytest.MonkeyPatch
+):
+    """The `port` query parameter and PGPORT, which the URL's own port does not show."""
+    from tests import conftest
+
+    if form == "query":
+        dsn = f"postgresql:///axon?host=127.0.0.1&port={stand_in.port}&password=s3cret"
+    else:
+        dsn = "postgresql://axon:s3cret@127.0.0.1/axon"
+        monkeypatch.setenv("PGPORT", str(stand_in.port))
+    raised: list[BaseException] = []
+
+    def call() -> None:
+        try:
+            asyncio.run(conftest._truncate_all(dsn))
+        except BaseException as exc:  # noqa: BLE001 - read below
+            raised.append(exc)
+
+    call()
+
+    outcome = ([type(e).__name__ for e in raised], stand_in.settle(), stand_in.refusals())
+    assert outcome == (["GuardedTruncateRefused"], (0, 0), 0)
+    assert f"127.0.0.1:{stand_in.port}" in str(raised[0])
+    assert "s3cret" not in str(raised[0])
+    # refused before the driver is imported
+    monkeypatch.setitem(sys.modules, "asyncpg", None)
+    coroutine = conftest._truncate_all(dsn)
+    assert _attempt(lambda: coroutine.send(None)) == "GuardedTruncateRefused"
+
+
 # ── the session itself ───────────────────────────────────────────────────────
 
 

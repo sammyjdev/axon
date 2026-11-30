@@ -44,3 +44,69 @@ def test_0009_downgrade_section():
     for words in ("one-way", "Stop every writer first", "in one transaction", "add3c9b6",
                   "096c0ef9", "Pre-`0008` code is already incompatible"):
         assert words in flat, words
+
+
+UPGRADE = "## Upgrading past migration 0009"
+
+
+def flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_0009_upgrade_section():
+    document = DOC.read_text(encoding="utf-8")
+    assert document.count(f"{UPGRADE}\n") == 1
+    assert document.index(f"{UPGRADE}\n") < document.index(f"{HEADING}\n")
+    text = flat(re.split(r"^## ", document.split(f"{UPGRADE}\n", 1)[1], maxsplit=1, flags=re.M)[0])
+
+    for words in (
+        # which commands apply it
+        "one-way", "`axon doctor`", "`axon status`", "`export`", "`rekey-repo` without `--apply`",
+        "`pending drain` with an empty spool", "a hook and a server start",
+        # the order
+        "every older server and hook of every installation that shares the database",
+        "back it up", "upgrade all of them",
+        # the size, read first
+        "SELECT count(*), pg_total_relation_size('session_note') FROM session_note;",
+        "pg_total_relation_size('session_memory') FROM session_memory;",
+        "from the command line with servers stopped",
+        # what an older installation saved
+        "`pending/`", "`pending-quarantine/`", "`.axon/`", "`AXON_DATA_ROOT`", "`axon note`",
+        "`axon_capture_event`", "not spooled and is lost",
+        # no code-only rollback
+        "Do not roll the code back alone", "(#code-downgrade-after-0009)",
+    ):
+        assert words in text, words
+    assert text.index("axon pending recover") < text.index("axon pending drain")
+
+
+def test_legacy_lessons_need_the_main_database():
+    text = flat(DOC.read_text(encoding="utf-8"))
+
+    assert (
+        "On the `legacy` route every lesson operation needs the main database too, to read the"
+        " route" in text
+    )
+
+
+def test_only_this_version_on_refuses_a_newer_schema():
+    first = flat(DOC.read_text(encoding="utf-8").split("\n\n")[1])
+
+    assert "Only AXON from this change on refuses to open a store" in first
+    assert "an older AXON opens it and fails to save" in first
+
+
+def test_the_dsn_table_is_documented_as_axon_config_only():
+    text = flat(DOC.read_text(encoding="utf-8"))
+
+    for words in (
+        "read only from the `AXON_CONFIG` file",
+        "Commands, hooks and servers need `AXON_CONFIG` in their environment",
+        "`identity.toml` is looked for beside that file",
+        "`scripts/rekey_sessions.py` and `scripts/purge_test_artifacts.py` ignore the table",
+        "`--pg-url`",
+        "`scripts/axon-mirror.sh` reads `AXON_PG_URL`",
+        "set the target explicitly",
+    ):
+        assert words in text, words
+    assert "`axon.toml` can name another variable" not in text

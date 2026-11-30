@@ -122,3 +122,41 @@ def test_the_dsn_default_is_the_shipped_one(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("AXON_PG_URL")
 
     assert resolve_dsn("default") == load().pg_url
+
+
+_TABLE = '[storage.postgres.identities.default]\ndsn_env = "MADE_UP_DSN"\n'
+_MADE_UP = "postgresql://made-up@127.0.0.1:1/x"
+
+
+@pytest.mark.parametrize("name", ["axon.toml", "prometheus.toml"])
+def test_a_folder_file_names_no_dsn(name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    """A file of the folder a command runs in never picks the database."""
+    from axon.store import resolve_dsn
+
+    (tmp_path / name).write_text(_TABLE, encoding="utf-8")
+    monkeypatch.setenv("MADE_UP_DSN", _MADE_UP)
+    monkeypatch.chdir(tmp_path)
+
+    for blank in (None, "", "   "):
+        if blank is None:
+            monkeypatch.delenv("AXON_CONFIG")
+        else:
+            monkeypatch.setenv("AXON_CONFIG", blank)
+        assert resolve_dsn("default") == os.environ["AXON_PG_URL"], repr(blank)
+
+
+def test_a_relative_axon_config_names_no_dsn(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    from axon.store import resolve_dsn
+
+    (tmp_path / "axon.toml").write_text(_TABLE, encoding="utf-8")
+    monkeypatch.setenv("MADE_UP_DSN", _MADE_UP)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AXON_CONFIG", "axon.toml")
+
+    assert resolve_dsn("default") == os.environ["AXON_PG_URL"]
+
+    # `~` is expanded first, and then the path is absolute
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("AXON_CONFIG", "~/axon.toml")
+    assert resolve_dsn("default") == _MADE_UP
