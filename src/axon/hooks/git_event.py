@@ -37,7 +37,6 @@ from axon.identity import (
     unclear_reason,
     workspace_verdict,
 )
-from axon.store.errors import StoreSchemaTooNew
 from axon.store.privacy_skips import record_privacy_skip
 from axon.store.session_store import SessionStore
 
@@ -319,8 +318,6 @@ def main(argv: list[str] | None = None) -> int:
         axon_logger.addHandler(logging.NullHandler())
     try:
         asyncio.run(_HANDLERS[event]())
-    except StoreSchemaTooNew:  # deliberate break
-        raise
     except Exception as exc:  # top-level guard — never block git
         logger.warning("git event %s failed: %s", event, exc)
     return 0

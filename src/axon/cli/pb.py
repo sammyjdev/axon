@@ -29,7 +29,7 @@ from axon.identity import (
     restricted_root_is_configured,
     write_identity,
 )
-from axon.store.errors import StoreSchemaTooNew, schema_too_new
+from axon.store.errors import schema_too_new
 
 app = typer.Typer(
     name="axon",
@@ -911,8 +911,6 @@ async def _save_session_memory_with_spool(
         if success_msg:
             typer.echo(success_msg)
     except IdentityMissingError:
-        raise
-    except StoreSchemaTooNew:  # deliberate break
         raise
     except Exception as exc:
         typer.echo(f"[axon] store save falhou ({exc}); gravando spool.", err=True)

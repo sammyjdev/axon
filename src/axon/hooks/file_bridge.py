@@ -131,10 +131,6 @@ async def _lesson_catalog(bound: Store | None = None) -> list[LessonHandle]:
         return []
 
 
-def _deliberate_break() -> None:
-    SessionStore("planted")
-
-
 async def _recent_sessions(
     repo: str, store: SessionStore, activity: ActivityRepository | None
 ) -> list[RecentSession]:
