@@ -2,18 +2,64 @@
 
 AXON keeps its data in Postgres. `src/axon/store/migrations/pg/` holds the numbered
 migrations; AXON applies the pending ones when it opens the store, each in one
-transaction, and records each file's name without `.sql` in `schema_version`. An AXON
-that is older than the store's schema refuses to open it.
+transaction, and records each file's name without `.sql` in `schema_version`. Only AXON
+from this change on refuses to open a store whose schema is newer than its own; an older
+AXON opens it and fails to save.
 
-The database is the one `AXON_PG_URL` names. `axon.toml` can name another variable:
+The database is the one `AXON_PG_URL` names. The file that `AXON_CONFIG` names can name
+another variable:
 
 ```toml
 [storage.postgres.identities.default]
 dsn_env = "MY_AXON_DSN"
 ```
 
+The table is read only from the `AXON_CONFIG` file, and only when `AXON_CONFIG` is an
+absolute path (`~` is expanded first). An `axon.toml` or `prometheus.toml` in the folder a
+command runs in never names the database. Commands, hooks and servers need `AXON_CONFIG`
+in their environment, and `identity.toml` is looked for beside that file. A server reads
+the table once, at startup: restart it after a change.
+
+`scripts/rekey_sessions.py` and `scripts/purge_test_artifacts.py` ignore the table (pass
+`--pg-url`), and `scripts/axon-mirror.sh` reads `AXON_PG_URL`. Before you run any of them,
+set the target explicitly.
+
 Lessons stay in the database `AXON_LESSONS_PG_URL` names, until the store itself says
-otherwise (the `store_meta` row `lessons_location`; nothing writes it yet).
+otherwise (the `store_meta` row `lessons_location`; nothing writes it yet). On the
+`legacy` route every lesson operation needs the main database too, to read the route: with
+that database down or newer than the code, lesson reads and writes fail.
+
+## Upgrading past migration 0009
+
+The first upgraded command that opens the store applies `0009`, and `0009` is one-way.
+That includes `axon doctor`, `axon status`, `export`, `rekey-repo` without `--apply`,
+`pending drain` with an empty spool, a hook and a server start.
+
+1. Stop every older server and hook of every installation that shares the database (close
+   the agents' sessions).
+2. With them stopped, and before anything upgraded runs, back it up.
+3. Read the size of the two tables that `0009` rewrites:
+
+   ```
+   SELECT count(*), pg_total_relation_size('session_note') FROM session_note;
+   SELECT count(*), pg_total_relation_size('session_memory') FROM session_memory;
+   ```
+
+4. Then upgrade all of them.
+5. Run the first open from the command line with servers stopped, for example
+   `axon status`. Start the servers and hooks again after it.
+
+An installation that is still older when the database has `0009` cannot save on it:
+
+- Its failed session memories stay in `pending/` or `pending-quarantine/` under `.axon/`
+  of the folder where it ran, or under `AXON_DATA_ROOT`. Keep them. After you upgrade it,
+  run in each such folder `axon pending recover` (needed when `pending-quarantine/` is not
+  empty), then `axon pending drain`.
+- A note from it (`axon note`, or a note an agent saves through an older MCP server, such
+  as `axon_capture_event`) is not spooled and is lost.
+
+Do not roll the code back alone. Follow
+[Code downgrade after 0009](#code-downgrade-after-0009).
 
 ## Code downgrade after 0009
 

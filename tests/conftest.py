@@ -354,8 +354,11 @@ async def _truncate_all(dsn: str) -> None:
     # On its own, before any driver: it must not depend on the hooks of door 17.
     target = urlsplit(dsn)
     host, port = target.hostname or "", target.port or 5432
-    if _netguard.is_guarded(host, port):
-        raise GuardedTruncateRefused(f"refusing to truncate {host}:{port} (door 17)")
+    found = (host, port) if _netguard.is_guarded(host, port) else None
+    # The URL's own port says nothing about `?port=` or PGPORT: the libpq parser does.
+    found = found or _netguard.install().guarded_libpq_target((dsn,), {})
+    if found is not None:
+        raise GuardedTruncateRefused(f"refusing to truncate {found[0]}:{found[1]} (door 17)")
 
     import asyncpg
 

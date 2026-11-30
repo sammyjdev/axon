@@ -12,6 +12,7 @@ import subprocess
 from collections.abc import Sequence
 from datetime import UTC
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from axon.activity.models import RecentSession
 from axon.context.brief_budget import BRIEF_BUDGET, pack_items
@@ -21,6 +22,9 @@ from axon.core.repo_identity import repo_identity
 from axon.store.lessons import LessonHandle
 from axon.store.protocols import ActivityRepository
 from axon.store.session_store import SessionStore
+
+if TYPE_CHECKING:
+    from axon.store.opening import Store
 
 logger = logging.getLogger(__name__)
 
@@ -100,8 +104,10 @@ def _render(
     return fence(fixed + packed)
 
 
-async def _lesson_catalog() -> list[LessonHandle]:
+async def _lesson_catalog(bound: Store | None = None) -> list[LessonHandle]:
     """The catalogue, or nothing at all - never an exception.
+
+    It comes from `bound`, the store the caller already holds, or from the process's store.
 
     `resolve_lessons_dsn()` raises RuntimeError when `AXON_LESSONS_PG_URL` is unset, with no
     fallback and for a good reason: silently reusing the shared DSN would put one client's
@@ -115,6 +121,8 @@ async def _lesson_catalog() -> list[LessonHandle]:
     write because a database the OTHER sections do not need was down is the same bad trade.
     """
     try:
+        if bound is not None:
+            return await bound.lessons.catalog()
         from axon.store import process_store
 
         return await process_store().lessons.catalog()
@@ -151,10 +159,12 @@ async def update_context_file(
     repo = repo_identity(root)
     injectable = await store.find_injectable(repo)
     sessions = await _recent_sessions(repo, store, activity)
+    bound = getattr(store, "bound_store", None)
+    lessons = await (_lesson_catalog() if bound is None else _lesson_catalog(bound))
     content = _render(
         repo,
         injectable.active,
-        await _lesson_catalog(),
+        lessons,
         sessions,
         draft_count=injectable.draft_count,
     )

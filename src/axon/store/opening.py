@@ -12,6 +12,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
@@ -42,8 +43,14 @@ def _require_default(identity: str) -> None:
 
 
 def _dsn_env() -> str:
+    """The variable that holds the DSN: `AXON_PG_URL`, unless the file an absolute
+    AXON_CONFIG names says another. A folder's file never does: the database would
+    depend on where a command runs."""
     from axon.config.runtime import _load_toml_payload
 
+    config = os.environ.get("AXON_CONFIG", "")
+    if not config.strip() or not Path(config).expanduser().is_absolute():
+        return _DEFAULT_DSN_ENV
     table: Any = _load_toml_payload()
     for key in ("storage", "postgres", "identities", "default"):
         table = table.get(key) if isinstance(table, dict) else None
@@ -74,6 +81,8 @@ class Store:
     def __init__(self, dsn: str, *, migrate: bool = True) -> None:
         self.dsn = dsn
         self.lessons_location: str | None = None
+        #: Set by `open_process_store`: the process keeps this store until it is closed.
+        self.held = False
         self._migrate = migrate
         self._ready = False
         self._ready_lock = asyncio.Lock()
@@ -218,10 +227,14 @@ def _running_loop() -> asyncio.AbstractEventLoop | None:
 
 
 def process_store() -> Store:
-    """The store of this process: one per DSN and event loop, opened on first use."""
+    """The store of this process: one per DSN and event loop, opened on first use. One
+    that `open_process_store` opened is kept on its loop, and no config is read."""
     import axon.store
 
-    dsn, loop = resolve_dsn("default"), _running_loop()
+    loop = _running_loop()
+    if _Process.store is not None and _Process.store.held and loop is _Process.loop:
+        return _Process.store
+    dsn = resolve_dsn("default")
     other_loop = loop is not None and _Process.loop is not None and loop is not _Process.loop
     if _Process.store is None or _Process.store.dsn != dsn or other_loop:
         _Process.store = axon.store.open_store("default")
@@ -235,11 +248,13 @@ async def open_process_store() -> Store:
     """Open this process's store at startup. A database that is down does not stop a
     server: the first call that needs it reports it."""
     store = process_store()
+    store.held = True
     try:
         await asyncio.wait_for(store.ready(), _STARTUP_TIMEOUT_S)
     except Exception as exc:  # noqa: BLE001 - see the docstring
         _Process.open_error = schema_too_new(exc)
         if _Process.open_error is not None:
+            store.held = False
             raise
         logger.warning("the store could not be opened at startup: %s", exc)
     return store

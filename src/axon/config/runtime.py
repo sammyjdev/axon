@@ -11,9 +11,12 @@ from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
-# Carrega .env.local sobre .env, sem sobrescrever vars já exportadas pelo shell
-load_dotenv(Path(__file__).parents[3] / ".env", override=False)
-load_dotenv(Path(__file__).parents[3] / ".env.local", override=False)
+# Carrega .env.local sobre .env, sem sobrescrever vars já exportadas pelo shell.
+# Under the test guard no env file is read: it would put back the database variables
+# that tests/conftest.py removes, here and in every child.
+if os.environ.get("AXON_TEST_NETGUARD") != "1":
+    load_dotenv(Path(__file__).parents[3] / ".env", override=False)
+    load_dotenv(Path(__file__).parents[3] / ".env.local", override=False)
 
 
 RuntimeMode = Literal["full-local", "hybrid-local", "remote-infra", "minimal"]
