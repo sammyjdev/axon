@@ -1,31 +1,55 @@
 # AXON roadmap
 
-Status: current plan, 2026-11-26. It replaces the earlier roadmap and TASKS.md, both kept in the git history.
+Status: current plan, 2026-12-04. It replaces the roadmap of 2026-11-26 (F0-F3), kept in the git history.
 
-Direction: governed memory for coding agents. Identity separation enforced at capture and closed by default; offline provenance from a line to its commit to the agent session, with no transcript sent to a remote; a record of what enters the context, with retention, forget and export. Storage moves to an embedded local database by default, with Postgres optional.
+Direction: governed memory for coding agents. Identity separation enforced at capture and closed by default; offline traceability from a line to its commit to the agent session, with no transcript sent to a remote; a record of what enters the context, with retention, forget and export. These are planned, not built yet.
 
 Every item goes through a reviewed plan before it is built. No date is promised. Open work is tracked in GitHub issues as items enter execution.
 
-## F0 Credibility
-- The spool never swallows a filesystem error and refuses when a payload could be staged (#202).
-- `axon hooks install --apply` in pre-commit repos installs the drivers and registers the repo, or fails (#200).
-- One `session_memory` row per session (#187).
-- Privacy closed by default: with no identity configured, capture refuses until `axon init` creates one.
-- Repo hygiene: only current measured claims, one roadmap (#59).
+## Slices, in order
 
-## F1 Must-haves (v0.2)
-- Embedded storage by default (SQLite with full-text search), Postgres optional (#217).
-- Native Windows, with Windows and macOS in CI.
-- One-command install from PyPI.
-- Optional local semantic search for lessons and conversations, shipped only if measured recall improves.
+The work is cut into slices. Each slice makes one flow work end to end, and they are built in this order.
 
-## F2 Governed memory (v0.3)
-- Identity policy file (client, employer, personal), one store per identity, enforced fail-closed.
-- Injection log and `axon audit`.
-- Retention, `axon forget` and `axon export` per identity and repo.
-- `axon why` per line.
-- Compaction rescue.
+1. Slice 0: the yardstick - how to measure the tokens injected into an agent's context and retrieval accuracy.
+2. Slice 1: one agent writes, the server restarts, another agent recovers it with its origin; backup and restore.
+3. Slice 2: one search across decisions, lessons, session notes and conversations.
+4. Slice 3: `axon_get_context` takes the task and returns a context pack within a token budget.
+5. Slice 4: governance - identity that holds, a record of what was delivered to the agent, forget and export.
+6. Slice 5: automatic capture of the workflows of an agent host.
+7. Slice 6: consolidate, replace and expire memories.
+8. Slice 7: benchmark, and the decision on what AXON takes over from an existing agent memory.
 
-## F3 Proof and launch
-- An open, pre-registered coding-memory benchmark.
-- README and site rebuilt with measured numbers; v1.0 decision.
+## Done
+
+Merged on `master`:
+
+- F0.1: `axon hooks install --apply` in pre-commit repos installs the drivers and registers the repo, or fails (#238).
+- F0.2: the spool refuses to write when git could stage the payload (#241).
+- F0.3: one `session_memory` row per session (#242).
+- F0.4: capture and writes require an explicit identity (#244).
+- F0.4b: git hooks, notes, ADRs and MCP writes honour the restricted tree (#250).
+- F0.5: repo hygiene - only current measured claims, one roadmap (#237).
+- F0.5b: setup starts only Postgres, no Ollama services (#240).
+- F1.1a: storage protocols and `open_store`, schema in migrations (#251).
+
+## Proposed changes to the earlier items
+
+These are proposals, not decisions; each one comes back as its own decision before it changes work already approved.
+
+| Item | Proposed |
+| --- | --- |
+| F1.1c, F1.1d and the test fixture rebuild | moved to slice 3 |
+| F2.1, F2.2, F2.3 | in slice 4 (automatic retention in slice 6) |
+| F2.4 (`axon why` per line) | deferred |
+| F2.5 (compaction rescue) | deferred; revisited in slice 5 |
+| F1.4 (optional local semantic search) | deferred |
+| F3.2, F3.3 | deferred |
+| F2.6 (classifier) | stays paused |
+| F3.1 (open coding-memory benchmark) | becomes slice 7, internal version first |
+
+## Storage, platforms and packaging
+
+- Storage today is a single Postgres instance. Embedded SQLite as the default store (F1.1b) is the goal: built after PR 1B and validated before any PyPI release.
+- Native Windows (F1.2) is deferred, not removed.
+- One-command install from PyPI (F1.3, v0.2) is deferred.
+- `axon-context-mcp` 0.1.1 stays on PyPI until the new version is released; it predates the current design and should not be used. Install from source.

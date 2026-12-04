@@ -94,7 +94,7 @@ promises the rollback; the dead flags themselves are still #217.
 | `QUICKSTART_LINUX.md` | Linux setup | current — rewritten in this pass (dead `pb` commands, wrong provider-profile keys) |
 | `QUICKSTART_MACOS.md` | macOS setup | current — rewritten in this pass (same defects as Linux) |
 | `QUICKSTART_WINDOWS_WSL2.md` | Windows/WSL2 setup | current - rewritten 2026-10-21 for dec-138: the remote host needs only `axon-postgres` |
-| ROADMAP.md | Public roadmap F0-F3 (2026-11-26) | current |
+| ROADMAP.md | Public roadmap, slices 0-7 (2026-12-04) | current |
 | `SUPPORT_MATRIX.md` | Support matrix by mode/platform | current — rewritten in this pass (dead `pb` commands, wrong provider-profile keys, fabricated rate-limit defaults) |
 | `TIL_AUTOMATION.md` | TIL automation | stale - describes removed commands (pb til, pb deep suggest) |
 | `storage.md` | Where AXON keeps its data, and the code downgrade after migration 0009 | current |
