@@ -207,6 +207,24 @@ survive across agents and months, auditably, that is AXON.
 
 ---
 
+## Planned (not built yet)
+
+These are the direction of the project, not features you can use today. Each one
+goes through a reviewed plan before it is built, and no date is promised
+([roadmap](docs/ROADMAP.md)).
+
+- **Partitions by identity, planned.** Memory split by identity (client,
+  employer, personal), enforced at capture and failing closed: when AXON cannot
+  tell which identity a piece of work belongs to, it captures nothing.
+- **Offline traceability from a line to its commit to the agent session,
+  planned.** For a line of code, find the commit that introduced it and the agent
+  session that produced that commit, computed locally, with no transcript sent to
+  a remote service.
+- **Embedded SQLite as the default store, planned.** Built after PR 1B and
+  validated before any PyPI release; Postgres is the only store today.
+
+---
+
 ## Measured results
 
 There are no current lesson-search figures. They come back after the slice 0
