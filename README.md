@@ -30,7 +30,9 @@ that hook needs Ollama running.
 
 ## Quickstart
 
-AXON is not yet on PyPI. Install from source:
+A package named `axon-context-mcp` 0.1.1 is on PyPI, but it predates the current
+design ([dec-138](docs/decisions/dec-138-stop-code-vectors.md)) and should not be
+used. Install from source:
 
 ```bash
 git clone https://github.com/sammyjdev/axon.git
@@ -142,9 +144,10 @@ draft ([dec-110](docs/decisions/dec-110-declarative-memory-signal.md)).
 Storage is a single **PostgreSQL** instance: sessions, decisions, ADRs and
 activity history live there
 ([dec-121](docs/decisions/dec-121-postgres-unified-storage.md)), and lessons
-are found with Postgres full-text search. SQLite, Redis, Qdrant, mem0 and
-pgvector were retired. Neo4j was evaluated and dropped separately
-([dec-101](docs/decisions/dec-101-revoke-d4-drop-neo4j.md)).
+are found with Postgres full-text search. Redis, Qdrant, mem0 and pgvector were
+retired. Embedded SQLite as the default store is planned, not built yet: it comes
+after PR 1B and is validated before any PyPI release. Neo4j was evaluated and
+dropped separately ([dec-101](docs/decisions/dec-101-revoke-d4-drop-neo4j.md)).
 
 The primary transport is **MCP (stdio)**. A `.axon/context.md` file in the repo
 is kept in sync as a fallback for agents without MCP support
@@ -206,20 +209,8 @@ survive across agents and months, auditably, that is AXON.
 
 ## Measured results
 
-### Current: lesson search after dec-138
-
-[dec-138](docs/decisions/dec-138-stop-code-vectors.md) replaced pgvector with
-Postgres full-text search. Measured on 2026-10-15 over the 41 real lessons:
-
-| | Full-text search | pgvector |
-|---|---|---|
-| Trigger queries with the expected lesson first | 41 of 41 | 33 of 41 |
-| Time per search | about 5 ms | about 600 ms |
-| English task queries, expected lesson in the top 5 | 20 of 20 | 20 of 20 |
-| English task queries, expected lesson first | 15 of 20 | 19 of 20 |
-| Portuguese queries, expected lesson in the top 5 | 3 of 5 | 5 of 5 |
-
-Note: these figures are kept as measured on 2026-10-15. The original set (the 41 lessons, the 41 trigger queries, the 20 English task queries and the 5 Portuguese queries) was not preserved, so they cannot be reproduced today. The English trigger and task full-text figures will be re-measured on a rebuilt set in F1.1 (embedded storage, #217); pgvector was retired in dec-138 and the Portuguese queries wait for F1.4.
+There are no current lesson-search figures. They come back after the slice 0
+benchmark ([roadmap](docs/ROADMAP.md)).
 
 The `embeddings` table held 578 MB of a 610 MB database. dec-138 removes it, and
 with it the need for a provider key and a pgvector image.
