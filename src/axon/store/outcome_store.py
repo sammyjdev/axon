@@ -5,25 +5,21 @@ former aiosqlite store; only the backend changed. Like FailureStore it opens a
 fresh connection per call because the expansion service drives it through
 independent ``asyncio.run`` calls (an asyncpg pool is loop-bound).
 """
+from __future__ import annotations
+
 import json
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 import asyncpg
 from pydantic import BaseModel, Field
 
 from axon.identity import require_identity
+from axon.store.pg_migrations import migrate_database
 
-_DDL = """
-CREATE TABLE IF NOT EXISTS outcome_record (
-    id          bigserial PRIMARY KEY,
-    project     text NOT NULL,
-    context     text NOT NULL,
-    summary     text NOT NULL,
-    outcome     text NOT NULL,
-    tags_json   text NOT NULL,
-    created_at  timestamptz NOT NULL
-)
-"""
+if TYPE_CHECKING:
+    from axon.store.opening import Store
 
 
 class OutcomeRecord(BaseModel):
@@ -39,17 +35,26 @@ class OutcomeRecord(BaseModel):
 class OutcomeStore:
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
+        self._open_first: Callable[[], Awaitable[None]] | None = None
+
+    def bind_store(self, store: Store) -> None:
+        """Let the store that owns this open the database before the first connection."""
+        self._open_first = store.ready
 
     async def init(self) -> None:
-        con = await asyncpg.connect(self._dsn)
-        try:
-            await con.execute(_DDL)
-        finally:
-            await con.close()
+        if self._open_first is not None:
+            await self._open_first()
+        else:
+            await migrate_database(self._dsn)
+
+    async def _connect(self) -> asyncpg.Connection:
+        if self._open_first is not None:
+            await self._open_first()
+        return await asyncpg.connect(self._dsn)
 
     async def save_outcome(self, outcome: OutcomeRecord) -> int:
         require_identity(record=False)
-        con = await asyncpg.connect(self._dsn)
+        con = await self._connect()
         try:
             return await con.fetchval(
                 "INSERT INTO outcome_record"
@@ -95,7 +100,7 @@ class OutcomeStore:
         return [self._row_to_outcome(row) for row in rows]
 
     async def _fetch(self, query: str, *params: object) -> list[asyncpg.Record]:
-        con = await asyncpg.connect(self._dsn)
+        con = await self._connect()
         try:
             return await con.fetch(query, *params)
         finally:

@@ -159,7 +159,7 @@ def test_line_appended_after_first_scan_in_the_session_end_import(
 ):
     surface.on_read = surface.append
     monkeypatch.setattr(
-        "axon.activity.repository.PostgresActivityRepository", lambda *_a, **_kw: surface.repo
+        "axon.store.pg_activity_repository.PostgresActivityRepository", lambda *_a, **_kw: surface.repo
     )
 
     session_end.import_transcript_step(str(surface.path), str(surface.cwd))

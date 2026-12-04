@@ -6,6 +6,11 @@ from html.parser import HTMLParser
 
 import pytest
 
+pytestmark = [
+    pytest.mark.http,
+    pytest.mark.skipif(shutil.which("node") is None, reason="node not installed"),
+]
+
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
@@ -13,7 +18,6 @@ from fastapi.testclient import TestClient
 
 from axon.http.app import app
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HOSTILE_PAYLOAD = '<img src=x onerror="alert(1)">'
 

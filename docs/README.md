@@ -97,6 +97,7 @@ promises the rollback; the dead flags themselves are still #217.
 | ROADMAP.md | Public roadmap F0-F3 (2026-11-26) | current |
 | `SUPPORT_MATRIX.md` | Support matrix by mode/platform | current — rewritten in this pass (dead `pb` commands, wrong provider-profile keys, fabricated rate-limit defaults) |
 | `TIL_AUTOMATION.md` | TIL automation | stale - describes removed commands (pb til, pb deep suggest) |
+| `storage.md` | Where AXON keeps its data, and the code downgrade after migration 0009 | current |
 | `USAGE_GUIDE.md` | Day-to-day usage guide | current, entry point — rewritten against the current CLI and D4 |
 | `VAULT_SETUP.md` | External vault bootstrap | stale - describes removed pb commands; not an entry point until rewritten |
 | `adoption-diagnosis-2026-08-07.md` | Measured low-adoption diagnosis | historical, measured data |

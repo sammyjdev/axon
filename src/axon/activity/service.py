@@ -3,8 +3,6 @@ import logging
 from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import dataclass
 
-import asyncpg
-
 from axon.activity.export import event_to_jsonl_line, jsonl_line_to_event
 from axon.activity.models import (
     ActivityEvent,
@@ -13,9 +11,10 @@ from axon.activity.models import (
     ActivitySession,
     SourceCursor,
 )
-from axon.activity.repository import PostgresActivityRepository
 from axon.activity.spool import activity_spool_paths, drain_spool, spool_event
 from axon.identity import IdentityMissingError, require_identity
+from axon.store.pg_errors import activity_error_is_retryable
+from axon.store.protocols import ActivityRepository
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +31,15 @@ class HealthReport:
     stored_bytes: int | None
     latest_error: str | None
     compatibility_warnings: list[str]
+    #: What measured `stored_bytes`. Not part of what the CLI and the HTTP API print.
+    size_source: str | None = None
+
+    @property
+    def size_bytes(self) -> int | None:
+        return self.stored_bytes
 
 class ActivityService:
-    def __init__(self, repo: PostgresActivityRepository) -> None:
+    def __init__(self, repo: ActivityRepository) -> None:
         self.repo = repo
 
     async def ingest_events(
@@ -84,9 +89,7 @@ class ActivityService:
         def is_retryable(e: Exception) -> bool:
             if isinstance(e, IdentityMissingError):
                 return True
-            if isinstance(e, asyncpg.IntegrityConstraintViolationError):
-                return False
-            return isinstance(e, (asyncpg.PostgresError, OSError))
+            return activity_error_is_retryable(e)
 
         async def sink(payload: dict) -> None:
             if payload.get("item_type") == "session":
@@ -111,71 +114,16 @@ class ActivityService:
         return IngestResult(spooled=spooled, stored=stored, warnings=warnings)
 
     async def get_session_timeline(self, session_id: str) -> list[ActivityEvent]:
-        pool = await self.repo._ensure_pool()
-        async with pool.acquire() as con:
-            rows = await con.fetch(
-                "SELECT * FROM activity_events WHERE session_id=$1 ORDER BY occurred_at",
-                session_id
-            )
-        return [ActivityEvent(**dict(row)) for row in rows]
+        return await self.repo.list_session_events(session_id)
 
     async def search_activity(
         self, query: str, *, filters: ActivityFilters, limit: int, cursor: str | None
     ) -> ActivityPage:
-        pool = await self.repo._ensure_pool()
-        
         offset = int(cursor) if cursor else 0
-        
-        where_clauses = ["e.content::text ILIKE $1"]
-        args: list[object] = [f"%{query}%"]
-        idx = 2
-        
-        if filters.project:
-            where_clauses.append(f"s.project = ${idx}")
-            args.append(filters.project)
-            idx += 1
-            
-        if filters.harness:
-            where_clauses.append(f"e.harness = ${idx}")
-            args.append(filters.harness)
-            idx += 1
-            
-        if filters.date_from:
-            where_clauses.append(f"e.occurred_at >= ${idx}")
-            args.append(filters.date_from)
-            idx += 1
-            
-        if filters.date_to:
-            where_clauses.append(f"e.occurred_at <= ${idx}")
-            args.append(filters.date_to)
-            idx += 1
-            
-        if filters.outcome:
-            where_clauses.append(f"e.outcome = ${idx}")
-            args.append(filters.outcome)
-            idx += 1
-            
-        where_sql = " AND ".join(where_clauses)
-        
-        args.append(limit + 1)
-        limit_idx = idx
-        args.append(offset)
-        offset_idx = idx + 1
-        
-        sql = f"""
-            SELECT e.* 
-            FROM activity_events e
-            LEFT JOIN activity_sessions s ON e.session_id = s.session_id
-            WHERE {where_sql}
-            ORDER BY e.occurred_at DESC, e.event_id ASC
-            LIMIT ${limit_idx} OFFSET ${offset_idx}
-        """  # noqa: S608
-        
-        async with pool.acquire() as con:
-            rows = await con.fetch(sql, *args)
-            
-        events = [ActivityEvent(**dict(row)) for row in rows]
-        
+        events = await self.repo.search_events(
+            query, filters=filters, limit=limit + 1, offset=offset
+        )
+
         next_cursor = None
         if len(events) > limit:
             events = events[:limit]
@@ -186,15 +134,8 @@ class ActivityService:
     async def export_activity(self, session_id: str) -> AsyncIterator[str]:
         session = await self.repo.get_session(session_id)
         workspace = session.get("workspace") if session else None
-        pool = await self.repo._ensure_pool()
-        async with pool.acquire() as con:
-            rows = await con.fetch(
-                "SELECT * FROM activity_events WHERE session_id=$1 ORDER BY occurred_at",
-                session_id
-            )
-            for row in rows:
-                event = ActivityEvent(**dict(row))
-                yield event_to_jsonl_line(event, workspace=workspace)
+        for event in await self.repo.list_session_events(session_id):
+            yield event_to_jsonl_line(event, workspace=workspace)
 
     async def import_events(self, lines: Iterable[str]) -> IngestResult:
         stored = 0
@@ -231,15 +172,9 @@ class ActivityService:
                 logger.warning("Could not read quarantine log: %s", e)
                 
         stored_bytes = None
+        size_source = None
         try:
-            pool = await self.repo._ensure_pool()
-            async with pool.acquire() as con:
-                # Use a safe query to get table size
-                size = await con.fetchval(
-                    "SELECT pg_total_relation_size('activity_events')"
-                )
-                if size is not None:
-                    stored_bytes = int(size)
+            stored_bytes, size_source = await self.repo.activity_size_bytes()
         except Exception as e:
             logger.warning("Could not query stored_bytes: %s", e)
             
@@ -249,4 +184,5 @@ class ActivityService:
             stored_bytes=stored_bytes,
             latest_error=latest_error,
             compatibility_warnings=[],
+            size_source=size_source,
         )

@@ -70,7 +70,7 @@ def _agent(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr("axon.activity.agy_runner.run_agy", reached("agent"))
     monkeypatch.setattr(
-        "axon.activity.repository.PostgresActivityRepository", reached("store")
+        "axon.store.pg_activity_repository.PostgresActivityRepository", reached("store")
     )
     return calls
 
@@ -116,7 +116,7 @@ def test_activity_import_skips_worktree(through, tree, monkeypatch):
             return type("R", (), {"stored": len(lines), "warnings": []})()
 
     monkeypatch.setattr(
-        "axon.activity.repository.PostgresActivityRepository", lambda **_kw: Repository()
+        "axon.store.pg_activity_repository.PostgresActivityRepository", lambda **_kw: Repository()
     )
     monkeypatch.setattr("axon.activity.service.ActivityService", Service)
     event = {

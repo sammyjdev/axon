@@ -59,8 +59,19 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: install project + dev deps
         run: pip install -e ".[dev]"
+      - name: preflight (nothing listens on 5433)
+        shell: bash
+        run: |
+          if test -n "${AXON_PG_URL+set}${AXON_LESSONS_PG_URL+set}"; then echo 'preflight: AXON_PG_URL or AXON_LESSONS_PG_URL is set'; exit 1; fi
+          rc=0
+          out="$(ss -H -ltn 'sport = :5433' 2>"$RUNNER_TEMP/ss.err")" || rc=$?
+          err="$(cat "$RUNNER_TEMP/ss.err")"
+          printf 'ss exit=%s stdout=[%s] stderr=[%s]\n' "$rc" "$out" "$err"
+          test "$rc" -eq 0
+          test -z "$out"
+          test -z "$err"
       - name: pytest config + hooks
-        run: python3 -m pytest tests/config tests/hooks -q
+        run: python3 -m pytest tests/config tests/hooks -q -m "not pg and not http"
 
   # The matrix job above stays narrow (config + hooks) because it runs twice. This runs the WHOLE suite once - breadth, not permutations.
   # Held back on 2026-08-04 because the suite was red on ubuntu; landed once
@@ -84,10 +95,24 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: install project + dev and http extras
         run: pip install -e ".[dev,http]"
+      - name: preflight (nothing listens on 5433)
+        shell: bash
+        run: |
+          if test -n "${AXON_PG_URL+set}${AXON_LESSONS_PG_URL+set}"; then echo 'preflight: AXON_PG_URL or AXON_LESSONS_PG_URL is set'; exit 1; fi
+          rc=0
+          out="$(ss -H -ltn 'sport = :5433' 2>"$RUNNER_TEMP/ss.err")" || rc=$?
+          err="$(cat "$RUNNER_TEMP/ss.err")"
+          printf 'ss exit=%s stdout=[%s] stderr=[%s]\n' "$rc" "$out" "$err"
+          test "$rc" -eq 0
+          test -z "$out"
+          test -z "$err"
       - name: pytest (whole suite)
+        # With CI set, a pg or http test that would skip fails (tests/conftest.py).
+        env:
+          CI: "1"
         # C29 of F0.4b runs in mount-containment-native, which allows its namespace.
         run: >-
-          python3 -m pytest -q
+          python3 -m pytest -q -rs
           --deselect tests/identity/test_mount_containment_linux.py::test_bind_alias_denies_each_surface
           --deselect tests/identity/test_mount_containment_linux.py::test_nested_alias_and_reverse_root
           --deselect tests/identity/test_mount_containment_linux.py::test_disjoint_same_mount_control

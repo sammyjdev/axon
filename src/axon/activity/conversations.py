@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.protocols import ActivityRepository
 
 SNIPPET_CHARS = 160
 
@@ -17,7 +17,7 @@ def snippet(text: str, query: str, width: int = SNIPPET_CHARS) -> str:
 
 
 async def search_conversations(
-    repo: PostgresActivityRepository,
+    repo: ActivityRepository,
     query: str,
     *,
     project: str | None = None,

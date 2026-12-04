@@ -17,19 +17,16 @@ Found by the GPT-family cross-review, 2026-08-27.
 
 from __future__ import annotations
 
-import asyncpg
+import asyncio
+
 import pytest
 
-from axon.config.runtime import load_runtime_config
+pytestmark = pytest.mark.pg
+
+import asyncpg
+
 from axon.observability.traced_tool import _record_tool_failure
-
-
-async def _drop_table(dsn: str) -> None:
-    con = await asyncpg.connect(dsn)
-    try:
-        await con.execute("DROP TABLE IF EXISTS failure_record")
-    finally:
-        await con.close()
+from tests._store_helpers import fresh_database, value
 
 
 async def _count_rows(dsn: str, operation: str) -> int:
@@ -42,21 +39,24 @@ async def _count_rows(dsn: str, operation: str) -> int:
         await con.close()
 
 
-async def test_a_tool_failure_lands_in_the_table_from_a_cold_schema() -> None:
-    """Cold schema on purpose: the table's absence is the whole defect."""
-    dsn = getattr(load_runtime_config(), "pg_url", None)
-    if not dsn:
-        pytest.skip("no pg_url configured")
+def test_a_tool_failure_lands_in_the_table_from_a_cold_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh database on purpose, with no `schema_version`: the table's absence was
+    the whole defect, and the migrations of `open_store` are what creates it now."""
+    with fresh_database() as dsn:
+        monkeypatch.setenv("AXON_PG_URL", dsn)
+        assert asyncio.run(value(dsn, "SELECT to_regclass('schema_version')")) is None
 
-    await _drop_table(dsn)
+        asyncio.run(
+            _record_tool_failure(
+                tool_name="test_cold_schema_tool",
+                ctx="personal",
+                exc=RuntimeError("boom"),
+            )
+        )
 
-    await _record_tool_failure(
-        tool_name="test_cold_schema_tool",
-        ctx="personal",
-        exc=RuntimeError("boom"),
-    )
-
-    assert await _count_rows(dsn, "test_cold_schema_tool") == 1, (
-        "the failure was swallowed - the table is created by FailureStore.init(), "
-        "which nothing on this path calls"
-    )
+        assert asyncio.run(_count_rows(dsn, "test_cold_schema_tool")) == 1, (
+            "the failure was swallowed - opening the store did not create failure_record"
+        )
+        assert asyncio.run(value(dsn, "SELECT to_regclass('schema_version')")) is not None

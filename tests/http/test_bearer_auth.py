@@ -13,6 +13,8 @@ from collections.abc import Generator
 
 import pytest
 
+pytestmark = pytest.mark.http
+
 pytest.importorskip("fastapi", reason="install the `http` extra to run these")
 pytest.importorskip("httpx", reason="install the `http` extra to run these")
 

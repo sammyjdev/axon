@@ -32,7 +32,7 @@ def test_an_agy_run_in_the_restricted_tree_is_skipped_and_nothing_is_stored(
 
     monkeypatch.setattr("axon.activity.agy_runner.run_agy", _must_not_run)
     monkeypatch.setattr(
-        "axon.activity.repository.PostgresActivityRepository", _must_not_store
+        "axon.store.pg_activity_repository.PostgresActivityRepository", _must_not_store
     )
 
     result = runner.invoke(

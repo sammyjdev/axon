@@ -5,12 +5,15 @@ import json
 import os
 from pathlib import Path
 
-import asyncpg
 import pytest
+
+pytestmark = pytest.mark.pg
+
+import asyncpg
 
 from axon.activity import importer
 from axon.activity.importer import import_transcript
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 
 
 @pytest.fixture

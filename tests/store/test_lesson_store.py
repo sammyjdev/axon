@@ -6,6 +6,8 @@ from uuid import uuid4
 import asyncpg
 import pytest
 
+pytestmark = pytest.mark.pg
+
 pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer  # noqa: E402
 

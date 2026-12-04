@@ -4,12 +4,14 @@ import os
 import subprocess
 from pathlib import Path
 
+from tests._netguard import child_env
+from tests._netguard.ports import REAL_DB_PORT
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "axon-mirror.sh"
 
 
 def _run(env_overrides: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    env = {"PATH": os.environ["PATH"]}
-    env.update(env_overrides)
+    env = child_env({"PATH": os.environ["PATH"], **env_overrides})
     return subprocess.run(
         ["bash", str(SCRIPT), "--dry-run"],
         env=env,
@@ -26,10 +28,10 @@ def test_refuses_without_target() -> None:
 
 def test_refuses_local_target() -> None:
     for url in (
-        "postgresql://axon@localhost:5433/axon",
-        "postgresql://axon@127.0.0.1:5433/axon",
-        "postgresql://axon@[::1]:5433/axon",
-        "postgresql://axon@0.0.0.0:5433/axon",
+        f"postgresql://axon@localhost:{REAL_DB_PORT}/axon",
+        f"postgresql://axon@127.0.0.1:{REAL_DB_PORT}/axon",
+        f"postgresql://axon@[::1]:{REAL_DB_PORT}/axon",
+        f"postgresql://axon@0.0.0.0:{REAL_DB_PORT}/axon",
     ):
         r = _run({"AXON_MIRROR_PG_URL": url})
         assert r.returncode == 1, url

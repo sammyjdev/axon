@@ -8,6 +8,8 @@ import pytest
 
 from axon.store.session_store import ADR, CodeChange, SessionMemory, SessionStore
 
+pytestmark = pytest.mark.pg
+
 # ── session_store.py ────────────────────────────────────────────────────────────
 
 

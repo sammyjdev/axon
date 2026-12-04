@@ -210,7 +210,7 @@ def _import_without_a_workspace(tree: Tree, monkeypatch: pytest.MonkeyPatch) -> 
             assert lines == [], "an event of an unclear workspace was imported"
             return type("R", (), {"stored": 0, "warnings": []})()
 
-    monkeypatch.setattr("axon.activity.repository.PostgresActivityRepository", Repository)
+    monkeypatch.setattr("axon.store.pg_activity_repository.PostgresActivityRepository", Repository)
     monkeypatch.setattr("axon.activity.service.ActivityService", Service)
     event = {
         "event_id": "e", "schema_version": 1, "harness": "claude-code", "source_id": "s",

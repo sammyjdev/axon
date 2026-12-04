@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests._netguard.ports import REAL_DB_PORT
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = REPO_ROOT / "docker-compose.yml"
 
@@ -74,12 +76,12 @@ def test_postgres_service_is_unchanged() -> None:
     service = yaml.safe_load(text)["services"]["axon-postgres"]
 
     assert lines[lines.index(f"image: {IMAGE}") - 1] == DOOR_COMMENT
-    assert '- "5433:5432"' in lines
+    assert f'- "{REAL_DB_PORT}:5432"' in lines
     assert f"- ./data/axon-postgres:{VOLUME_TARGET}" in lines
     assert service == {
         "image": IMAGE,
         "environment": ENVIRONMENT,
-        "ports": ["5433:5432"],
+        "ports": [f"{REAL_DB_PORT}:5432"],
         "volumes": [f"./data/axon-postgres:{VOLUME_TARGET}"],
         "restart": "unless-stopped",
     }
@@ -90,7 +92,7 @@ def test_compose_config_keeps_postgres_unchanged() -> None:
     service = json.loads(_compose_config("config", "--format", "json"))["services"]["axon-postgres"]
 
     [port] = service["ports"]
-    assert str(port["published"]) == "5433"
+    assert str(port["published"]) == str(REAL_DB_PORT)
     assert port["target"] == 5432
     [volume] = service["volumes"]
     assert Path(volume["source"]).resolve() == (REPO_ROOT / "data" / "axon-postgres").resolve()

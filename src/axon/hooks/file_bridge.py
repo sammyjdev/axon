@@ -12,15 +12,19 @@ import subprocess
 from collections.abc import Sequence
 from datetime import UTC
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from axon.activity.models import RecentSession
-from axon.activity.repository import PostgresActivityRepository
 from axon.context.brief_budget import BRIEF_BUDGET, pack_items
 from axon.context.fence import escape_untrusted, fence
 from axon.core.decision import Decision
 from axon.core.repo_identity import repo_identity
-from axon.store.lessons import LessonHandle, LessonStore, resolve_lessons_dsn
+from axon.store.lessons import LessonHandle
+from axon.store.protocols import ActivityRepository
 from axon.store.session_store import SessionStore
+
+if TYPE_CHECKING:
+    from axon.store.opening import Store
 
 logger = logging.getLogger(__name__)
 
@@ -100,8 +104,10 @@ def _render(
     return fence(fixed + packed)
 
 
-async def _lesson_catalog() -> list[LessonHandle]:
+async def _lesson_catalog(bound: Store | None = None) -> list[LessonHandle]:
     """The catalogue, or nothing at all - never an exception.
+
+    It comes from `bound`, the store the caller already holds, or from the process's store.
 
     `resolve_lessons_dsn()` raises RuntimeError when `AXON_LESSONS_PG_URL` is unset, with no
     fallback and for a good reason: silently reusing the shared DSN would put one client's
@@ -115,18 +121,34 @@ async def _lesson_catalog() -> list[LessonHandle]:
     write because a database the OTHER sections do not need was down is the same bad trade.
     """
     try:
-        store = LessonStore(dsn=resolve_lessons_dsn())
-        return await store.catalog()
+        if bound is not None:
+            return await bound.lessons.catalog()
+        from axon.store import process_store
+
+        return await process_store().lessons.catalog()
     except Exception as exc:  # noqa: BLE001 - the catalogue is the optional section
         logger.debug("lesson catalogue omitted: %s", exc)
         return []
+
+
+async def _recent_sessions(
+    repo: str, store: SessionStore, activity: ActivityRepository | None
+) -> list[RecentSession]:
+    if activity is None and isinstance(store, SessionStore) and store.bound_store is not None:
+        activity = store.bound_store.activity
+    if activity is not None:
+        return await activity.recent_sessions(repo, limit=_SESSION_LIMIT)
+    from axon.store import open_store
+
+    async with open_store("default") as opened:
+        return await opened.activity.recent_sessions(repo, limit=_SESSION_LIMIT)
 
 
 async def update_context_file(
     repo_root: Path | str,
     *,
     store: SessionStore,
-    activity: PostgresActivityRepository | None = None,
+    activity: ActivityRepository | None = None,
 ) -> Path:
     """Write ``<repo_root>/.axon/context.md`` from the repo's recent sessions and decisions.
 
@@ -136,20 +158,13 @@ async def update_context_file(
     root = Path(repo_root)
     repo = repo_identity(root)
     injectable = await store.find_injectable(repo)
-    owns_activity = activity is None
-    if activity is None:
-        from axon.config.runtime import load_runtime_config
-
-        activity = PostgresActivityRepository(load_runtime_config().pg_url)
-    try:
-        sessions = await activity.recent_sessions(repo, limit=_SESSION_LIMIT)
-    finally:
-        if owns_activity:
-            await activity.close()
+    sessions = await _recent_sessions(repo, store, activity)
+    bound = getattr(store, "bound_store", None)
+    lessons = await (_lesson_catalog() if bound is None else _lesson_catalog(bound))
     content = _render(
         repo,
         injectable.active,
-        await _lesson_catalog(),
+        lessons,
         sessions,
         draft_count=injectable.draft_count,
     )
@@ -175,11 +190,11 @@ async def refresh_context_for_cwd(cwd: Path | str) -> Path | None:
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
-    store = SessionStore()
+    from axon.store import open_store
+
     try:
-        return await update_context_file(Path(top), store=store)
+        async with open_store("default") as opened:
+            return await update_context_file(Path(top), store=opened.sessions)
     except Exception as exc:  # noqa: BLE001 - the previous file stays, the session ends
         logger.warning("context.md refresh skipped: %s", exc)
         return None
-    finally:
-        await store.close()

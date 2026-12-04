@@ -20,7 +20,7 @@ def test_doctor_prints_recommended_mode_and_checks(monkeypatch, tmp_path) -> Non
         engine_root=tmp_path / "engine",
         vault_root=tmp_path / "vault",
         db_path=tmp_path / "engine" / "data" / "axon.db",
-        pg_url="postgresql://axon:axon@localhost:5433/axon",
+        pg_url="postgresql://axon:axon@127.0.0.1:1/axon_tests_have_no_database",
         ollama_remote_host=None,
         policy_version="2026-04-21",
     )

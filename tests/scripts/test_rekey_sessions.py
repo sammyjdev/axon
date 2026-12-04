@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import os
 
-import asyncpg
 import pytest
+
+pytestmark = pytest.mark.pg
+
+import asyncpg
 
 from axon.store.pg_migrations import apply_pg_migrations
 from scripts.rekey_sessions import (
@@ -56,16 +59,17 @@ async def _seed_data() -> None:
         )
         await con.execute(
             """
-            INSERT INTO session_memory (id, project, summary, raw_turns, created_at) VALUES
-            (10, '/Users/samdev/dev/axon', 'prior session memory', 5, '2026-09-13T00:00:00Z'),
-            (11, 'clean-proj', 'clean session memory', 3, '2026-09-13T01:00:00Z')
+            INSERT INTO session_memory
+                (id, project, summary, raw_turns, created_at, summary_digest) VALUES
+            (10, '/Users/samdev/dev/axon', 'prior session memory', 5, '2026-09-13T00:00:00Z', 'a'),
+            (11, 'clean-proj', 'clean session memory', 3, '2026-09-13T01:00:00Z', 'b')
             """
         )
         await con.execute(
             """
-            INSERT INTO session_note (id, project, body, created_at) VALUES
-            (20, '/Users/samdev/dev/axon', '[scope] marked done', '2026-09-13T00:00:00Z'),
-            (21, 'clean-note-proj', '[file_edit] touched a file', '2026-09-13T01:00:00Z')
+            INSERT INTO session_note (id, project, body, created_at, body_digest) VALUES
+            (20, '/Users/samdev/dev/axon', '[scope] marked done', '2026-09-13T00:00:00Z', 'a'),
+            (21, 'clean-note-proj', '[file_edit] touched a file', '2026-09-13T01:00:00Z', 'b')
             """
         )
     finally:

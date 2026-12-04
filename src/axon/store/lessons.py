@@ -2,8 +2,11 @@
 
 A fresh connection per call, like ``FailureStore``: this store is low-traffic and
 its callers are independent ``asyncio.run`` invocations; an asyncpg pool is bound
-to the loop that created it, so a pool could not be reused across them. The table
-is created here rather than by the session store's numbered migrations.
+to the loop that created it, so a pool could not be reused across them.
+
+Callers reach it through ``open_store("default").lessons``, which picks the database
+(``lessons_route.py``). The table of the legacy lessons database is created here; the
+identity database's comes from migration 0010.
 
 Search is Postgres full-text search, so recording and finding a lesson needs no
 embedding provider and no key. A table created before 2026-10-15 still carries a

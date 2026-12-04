@@ -14,6 +14,8 @@ import asyncio
 import asyncpg
 import pytest
 
+pytestmark = pytest.mark.pg
+
 pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer  # noqa: E402
 
@@ -84,7 +86,7 @@ def test_resolve_lessons_dsn_raises_when_unset(monkeypatch):
 def test_resolve_lessons_dsn_does_not_fall_back_to_the_shared_pg_url(monkeypatch):
     """A missing lessons DSN must refuse, not quietly reuse AXON_PG_URL."""
     monkeypatch.delenv("AXON_LESSONS_PG_URL", raising=False)
-    monkeypatch.setenv("AXON_PG_URL", "postgresql://axon:axon@localhost:5433/axon")
+    monkeypatch.setenv("AXON_PG_URL", "postgresql://axon:axon@127.0.0.1:1/axon_tests_have_no_database")
 
     with pytest.raises(RuntimeError):
         resolve_lessons_dsn()

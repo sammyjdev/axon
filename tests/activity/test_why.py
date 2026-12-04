@@ -5,11 +5,13 @@ from types import SimpleNamespace
 import asyncpg
 import pytest
 
+pytestmark = pytest.mark.pg
+
 pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer
 
 from axon.activity.models import ActivityEvent, ActivitySession
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 from axon.activity.why import explain
 from tests.activity.test_commit_links import _git
 

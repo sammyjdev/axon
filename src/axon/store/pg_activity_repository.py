@@ -1,11 +1,27 @@
+"""Postgres-backed ActivityRepository: the sessions and events agents leave behind."""
+
+from __future__ import annotations
+
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 import asyncpg
 
-from axon.activity.models import ActivityEvent, ActivitySession, RecentSession, SourceCursor
+from axon.activity.models import (
+    ActivityEvent,
+    ActivityFilters,
+    ActivitySession,
+    RecentSession,
+    SourceCursor,
+)
 from axon.identity import require_identity
 from axon.store.pg_migrations import PG_MIGRATIONS_DIR, apply_pg_migrations
+from axon.store.protocols import ActivitySize
+
+if TYPE_CHECKING:
+    from axon.store.opening import Store
 
 
 async def _init_conn(conn: asyncpg.Connection) -> None:
@@ -22,11 +38,18 @@ class PostgresActivityRepository:
         self._dsn = dsn
         self._pool: asyncpg.Pool | None = None
         self._pool_lock = asyncio.Lock()
+        self._open_first: Callable[[], Awaitable[None]] | None = None
+
+    def bind_store(self, store: Store) -> None:
+        """Let the store that owns this open the database before the first connection."""
+        self._open_first = store.ready
 
     async def _ensure_pool(self) -> asyncpg.Pool:
         if self._pool is None:
             async with self._pool_lock:
                 if self._pool is None:
+                    if self._open_first is not None:
+                        await self._open_first()
                     self._pool = await asyncpg.create_pool(
                         self._dsn, init=_init_conn, min_size=1, max_size=5
                     )
@@ -377,6 +400,76 @@ class PostgresActivityRepository:
                 limit,
             )
         return [dict(r) for r in rows]
+
+    async def list_session_events(self, session_id: str) -> list[ActivityEvent]:
+        """Every event of a session, oldest first."""
+        pool = await self._ensure_pool()
+        async with pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT * FROM activity_events WHERE session_id=$1 ORDER BY occurred_at",
+                session_id,
+            )
+        return [ActivityEvent(**dict(row)) for row in rows]
+
+    async def search_events(
+        self, query: str, *, filters: ActivityFilters, limit: int, offset: int
+    ) -> list[ActivityEvent]:
+        """Events whose content holds `query`, newest first."""
+        where_clauses = ["e.content::text ILIKE $1"]
+        args: list[object] = [f"%{query}%"]
+        idx = 2
+
+        if filters.project:
+            where_clauses.append(f"s.project = ${idx}")
+            args.append(filters.project)
+            idx += 1
+
+        if filters.harness:
+            where_clauses.append(f"e.harness = ${idx}")
+            args.append(filters.harness)
+            idx += 1
+
+        if filters.date_from:
+            where_clauses.append(f"e.occurred_at >= ${idx}")
+            args.append(filters.date_from)
+            idx += 1
+
+        if filters.date_to:
+            where_clauses.append(f"e.occurred_at <= ${idx}")
+            args.append(filters.date_to)
+            idx += 1
+
+        if filters.outcome:
+            where_clauses.append(f"e.outcome = ${idx}")
+            args.append(filters.outcome)
+            idx += 1
+
+        where_sql = " AND ".join(where_clauses)
+
+        args.append(limit)
+        limit_idx = idx
+        args.append(offset)
+        offset_idx = idx + 1
+
+        sql = f"""
+            SELECT e.*
+            FROM activity_events e
+            LEFT JOIN activity_sessions s ON e.session_id = s.session_id
+            WHERE {where_sql}
+            ORDER BY e.occurred_at DESC, e.event_id ASC
+            LIMIT ${limit_idx} OFFSET ${offset_idx}
+        """  # noqa: S608
+
+        pool = await self._ensure_pool()
+        async with pool.acquire() as con:
+            rows = await con.fetch(sql, *args)
+        return [ActivityEvent(**dict(row)) for row in rows]
+
+    async def activity_size_bytes(self) -> ActivitySize:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as con:
+            size = await con.fetchval("SELECT pg_total_relation_size('activity_events')")
+        return ActivitySize(int(size), "pg_total_relation_size")
 
     async def add_commit_link(
         self, *, commit: str, session_id: str, event_id: str | None

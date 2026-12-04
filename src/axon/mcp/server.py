@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, overload
@@ -19,8 +21,9 @@ from axon.observability.trace_store import TraceStore
 from axon.observability.traced_tool import current_trace_recorder, traced_tool
 from axon.obsidian.discovery import discover_vault
 from axon.recall import recall_context
-from axon.store.lessons import LessonStore, resolve_lessons_dsn
-from axon.store.outcome_store import OutcomeRecord, OutcomeStore
+from axon.store import close_process_store, open_process_store, process_store
+from axon.store.outcome_store import OutcomeRecord
+from axon.store.protocols import LessonRepository, OutcomeRepository
 from axon.store.session_store import (
     ADR,
     ADR_INFERRED_NOTICE,
@@ -38,16 +41,21 @@ CONTEXT_BUDGETS: dict[str, int] = {
 }
 
 _RUNTIME = load_runtime_config()
-_DB_PATH = _RUNTIME.db_path
 # Read by traced_tool for every call's trace records.
 _TRACE_STORE = TraceStore(_RUNTIME)
 
-mcp = MCPServer("axon-context-engine")
 
-# Stores são inicializados lazy no primeiro uso
-_outcome_store: OutcomeStore | None = None
-_session_store: SessionStore | None = None
-_lesson_store: LessonStore | None = None
+@asynccontextmanager
+async def store_lifespan(_server: MCPServer) -> AsyncIterator[None]:
+    """One store for the process, opened and migrated here and not per call."""
+    await open_process_store()
+    try:
+        yield
+    finally:
+        await close_process_store()
+
+
+mcp = MCPServer("axon-context-engine", lifespan=store_lifespan)
 
 # The directory writes are trusted to come from. None until `load_session_root`
 # runs, and when the client gave none: then no write is proven to be outside the
@@ -65,31 +73,22 @@ def load_session_root() -> None:
     )
 
 
-def _get_outcome_store() -> OutcomeStore:
-    global _outcome_store
-    if _outcome_store is None:
-        _outcome_store = OutcomeStore(dsn=_RUNTIME.pg_url)
-    return _outcome_store
+# The stores of this process. Tests replace these three; nothing else builds a store here.
+
+
+def _get_outcome_store() -> OutcomeRepository:
+    return process_store().outcomes
 
 
 def _get_session_store() -> SessionStore:
-    global _session_store
-    if _session_store is None:
-        _DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _session_store = SessionStore(_DB_PATH)
-    return _session_store
+    return process_store().sessions
 
 
-def _get_lesson_store() -> LessonStore:
-    """DSN comes from ``resolve_lessons_dsn()`` - AXON_LESSONS_PG_URL, no
-    fallback. Reusing ``_RUNTIME.pg_url`` here (like the other stores above)
-    would put a client's lessons in the same database as everything else,
-    which is exactly what Task 7's isolation exists to prevent.
+def _get_lesson_store() -> LessonRepository:
+    """Lessons follow the store's own route: on the legacy one they stay in the database
+    named by AXON_LESSONS_PG_URL, with no fallback to the one every other store shares.
     """
-    global _lesson_store
-    if _lesson_store is None:
-        _lesson_store = LessonStore(dsn=resolve_lessons_dsn())
-    return _lesson_store
+    return process_store().lessons
 
 
 def _truncate(text: str, budget: int) -> str:
@@ -321,20 +320,14 @@ async def axon_session_start(
     await store.save_session(session_id, agent, repo, context_payload=context)
 
     if activity_session_id is not None:
-        from axon.activity.repository import PostgresActivityRepository
-
-        activity_repo = PostgresActivityRepository(_RUNTIME.pg_url)
-        try:
-            await activity_repo.record_evidence_link(
-                target_type="context_delivery",
-                target_id=session_id,
-                session_id=activity_session_id,
-                turn_id=activity_turn_id,
-                event_id=activity_event_id,
-                relation="context-delivered",
-            )
-        finally:
-            await activity_repo.close()
+        await process_store().activity.record_evidence_link(
+            target_type="context_delivery",
+            target_id=session_id,
+            session_id=activity_session_id,
+            turn_id=activity_turn_id,
+            event_id=activity_event_id,
+            relation="context-delivered",
+        )
 
     return f"session: {session_id}\nrepo: {repo}\n\n{context}"
 
@@ -379,20 +372,14 @@ async def axon_capture_event(
     note_id = await store.save_note(SessionNote(project=repo, body=body))
 
     if activity_session_id is not None:
-        from axon.activity.repository import PostgresActivityRepository
-
-        activity_repo = PostgresActivityRepository(_RUNTIME.pg_url)
-        try:
-            await activity_repo.record_evidence_link(
-                target_type="session_note",
-                target_id=str(note_id),
-                session_id=activity_session_id,
-                turn_id=activity_turn_id,
-                event_id=activity_event_id,
-                relation="record-supported",
-            )
-        finally:
-            await activity_repo.close()
+        await process_store().activity.record_evidence_link(
+            target_type="session_note",
+            target_id=str(note_id),
+            session_id=activity_session_id,
+            turn_id=activity_turn_id,
+            event_id=activity_event_id,
+            relation="record-supported",
+        )
 
     return f"captured {event_type} for {repo}."
 
@@ -519,16 +506,10 @@ async def axon_search_conversations(
     Filter by ``project`` (repo name) or ``harness`` (``claude-code``/``codex``).
     """
     from axon.activity.conversations import search_conversations
-    from axon.activity.repository import PostgresActivityRepository
 
-    repo = PostgresActivityRepository(load_runtime_config().pg_url)
-    try:
-        await repo.ensure_schema()
-        hits = await search_conversations(
-            repo, query, project=project, harness=harness, limit=limit
-        )
-    finally:
-        await repo.close()
+    hits = await search_conversations(
+        process_store().activity, query, project=project, harness=harness, limit=limit
+    )
     return "\n".join(hits) if hits else f"no conversation matching {query!r}."
 
 
@@ -678,13 +659,7 @@ async def axon_validation_stats(
 
 
 async def _probe_postgres() -> None:
-    import asyncpg
-
-    con = await asyncpg.connect(_RUNTIME.pg_url)
-    try:
-        await con.fetchval("SELECT 1")
-    finally:
-        await con.close()
+    await process_store().ping()
 
 
 @mcp.tool()

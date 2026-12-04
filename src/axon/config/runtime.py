@@ -11,9 +11,12 @@ from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
-# Carrega .env.local sobre .env, sem sobrescrever vars já exportadas pelo shell
-load_dotenv(Path(__file__).parents[3] / ".env", override=False)
-load_dotenv(Path(__file__).parents[3] / ".env.local", override=False)
+# Carrega .env.local sobre .env, sem sobrescrever vars já exportadas pelo shell.
+# Under the test guard no env file is read: it would put back the database variables
+# that tests/conftest.py removes, here and in every child.
+if os.environ.get("AXON_TEST_NETGUARD") != "1":
+    load_dotenv(Path(__file__).parents[3] / ".env", override=False)
+    load_dotenv(Path(__file__).parents[3] / ".env.local", override=False)
 
 
 RuntimeMode = Literal["full-local", "hybrid-local", "remote-infra", "minimal"]
@@ -536,6 +539,19 @@ def _load_runtime_mode() -> RuntimeMode:
     return value
 
 
+#: Where the shipped docker-compose publishes Postgres.
+DEFAULT_PG_URL = "postgresql://axon:axon@localhost:5433/axon"
+#: Port 1 on loopback: no Postgres listens there.
+_UNREACHABLE_PG_URL = "postgresql://axon:axon@127.0.0.1:1/axon_tests_have_no_database"
+
+
+def _default_pg_url() -> str:
+    """The DSN with AXON_PG_URL unset; the test suite's guard makes it unreachable."""
+    if os.environ.get("AXON_TEST_NETGUARD") == "1":
+        return _UNREACHABLE_PG_URL
+    return DEFAULT_PG_URL
+
+
 def load_runtime_config() -> RuntimeConfig:
     overrides = _load_toml_runtime_overrides()
     engine_root = _env_path(
@@ -552,7 +568,7 @@ def load_runtime_config() -> RuntimeConfig:
         engine_root=engine_root,
         vault_root=vault_root,
         db_path=engine_root / "data" / "axon.db",
-        pg_url=os.environ.get("AXON_PG_URL", "postgresql://axon:axon@localhost:5433/axon"),
+        pg_url=os.environ.get("AXON_PG_URL", _default_pg_url()),
         ollama_remote_host=os.environ.get("AXON_OLLAMA_REMOTE_HOST") or None,
         policy_version=os.environ.get("AXON_POLICY_VERSION", "2026-04-21"),
         decisions_backend=_resolve_decisions_backend(overrides),

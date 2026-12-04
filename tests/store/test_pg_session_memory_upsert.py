@@ -5,9 +5,12 @@ Real testcontainers Postgres; without Docker these error instead of skipping.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
+
+pytestmark = pytest.mark.pg
 
 pytest.importorskip("testcontainers.postgres")
 import asyncpg  # noqa: E402
@@ -205,6 +208,7 @@ async def test_equal_text_cross_kind_tie_is_deterministic(repo, pg_dsn, compact_
         "digest_summary": text,
         "digest_raw_turns": 2,
         "digest_created_at": T1,
+        "summary_digest": hashlib.sha256(text.encode()).hexdigest(),
     }
 
     await repo.save_session_memory(_mem("d" * 40, turns=3, at=T2))

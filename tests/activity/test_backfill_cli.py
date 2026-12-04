@@ -5,6 +5,9 @@ import os
 from pathlib import Path
 
 import pytest
+
+pytestmark = pytest.mark.pg
+
 from typer.testing import CliRunner
 
 from axon.cli.pb import app

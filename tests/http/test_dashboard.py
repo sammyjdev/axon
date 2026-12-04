@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import pytest
 
+pytestmark = pytest.mark.http
+
 pytest.importorskip("fastapi", reason="fastapi not installed; skipping dashboard tests")
 pytest.importorskip("httpx", reason="httpx not installed; skipping dashboard tests")
 

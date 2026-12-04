@@ -11,7 +11,6 @@ import typer.main
 from typer.testing import CliRunner
 
 from axon.__main__ import app as cli_app
-from axon.cli.pb import _get_db_path
 from axon.core.decision import Decision
 from axon.store.session_store import SessionStore
 
@@ -43,7 +42,7 @@ def _decision(**overrides: object) -> Decision:
 
 def _save(*decisions: Decision) -> None:
     async def _run() -> None:
-        store = SessionStore(_get_db_path())
+        store = SessionStore()
         await store.init()
         try:
             for decision in decisions:
@@ -56,7 +55,7 @@ def _save(*decisions: Decision) -> None:
 
 def _get(decision_id: str) -> Decision:
     async def _run() -> Decision:
-        store = SessionStore(_get_db_path())
+        store = SessionStore()
         await store.init()
         try:
             return next(d for d in await store.all_decisions() if d.id == decision_id)
@@ -68,7 +67,7 @@ def _get(decision_id: str) -> Decision:
 
 def _count() -> int:
     async def _run() -> int:
-        store = SessionStore(_get_db_path())
+        store = SessionStore()
         await store.init()
         try:
             return len(await store.all_decisions())

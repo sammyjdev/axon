@@ -339,7 +339,7 @@ def _runtime(
         engine_root=engine_root,
         vault_root=vault_root,
         db_path=engine_root / "data" / "axon.db",
-        pg_url="postgresql://axon:axon@localhost:5433/axon",
+        pg_url="postgresql://axon:axon@127.0.0.1:1/axon_tests_have_no_database",
         ollama_remote_host=ollama_remote_host,
         policy_version="2026-04-21",
         active_profile=active_profile,

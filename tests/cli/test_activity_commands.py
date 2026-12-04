@@ -1,25 +1,23 @@
 """Task 4: `axon activity` CLI group, backed only by ActivityService.
 
 Uses a real testcontainers Postgres (same pattern as
-tests/activity/test_repository.py) with axon.cli.pb's module-level _RUNTIME
-pointed at the container DSN, since RuntimeConfig is a frozen dataclass and
-AXON_PG_URL is read once at import time.
+tests/activity/test_repository.py), named by AXON_PG_URL.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
+
+pytestmark = pytest.mark.pg
 
 pytest.importorskip("testcontainers.postgres")
 import asyncpg  # noqa: E402
 from testcontainers.postgres import PostgresContainer  # noqa: E402
 
 from axon.__main__ import app as cli_app  # noqa: E402
-from axon.cli import pb  # noqa: E402
 
 runner = CliRunner()
 
@@ -34,7 +32,7 @@ def pg_dsn():
 
 @pytest.fixture(autouse=True)
 def _point_cli_at_test_db(pg_dsn, monkeypatch):
-    monkeypatch.setattr(pb, "_RUNTIME", replace(pb._RUNTIME, pg_url=pg_dsn))
+    monkeypatch.setenv("AXON_PG_URL", pg_dsn)
 
 
 @pytest.fixture(autouse=True)

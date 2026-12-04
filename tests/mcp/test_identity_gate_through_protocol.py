@@ -139,7 +139,7 @@ async def test_write_tools_denied_read_tools_work_read(no_identity, monkeypatch,
     monkeypatch.setattr(server, "_get_lesson_store", lambda: _Store())
     monkeypatch.setattr(server, "recall_context", context)
     monkeypatch.setattr(server, "_probe_postgres", no_probe)
-    monkeypatch.setattr("axon.activity.repository.PostgresActivityRepository", _Activity)
+    monkeypatch.setattr("axon.store.pg_activity_repository.PostgresActivityRepository", _Activity)
     monkeypatch.setattr("axon.activity.conversations.search_conversations", no_hits)
     monkeypatch.setattr("axon.validation.aggregate.pass_rate", no_stats)
     args, expected = _READ_TOOLS[tool]

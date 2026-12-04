@@ -14,6 +14,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+pytestmark = pytest.mark.pg
+
 pytest.importorskip("testcontainers.postgres")
 import asyncpg  # noqa: E402
 from testcontainers.postgres import PostgresContainer  # noqa: E402
@@ -149,7 +151,7 @@ async def _reset_to_pre_0004(con) -> None:
     )
     with tempfile.TemporaryDirectory() as tmp:
         for src in sorted(PG_MIGRATIONS_DIR.glob("*.sql")):
-            if src.stem.startswith("0004"):
+            if src.stem >= "0004":
                 continue
             shutil.copy(src, Path(tmp) / src.name)
         await apply_pg_migrations(con, migrations_dir=Path(tmp))

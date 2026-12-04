@@ -13,6 +13,8 @@ import pytest
 # at COLLECTION, which aborts the entire run - not just this module - and reads as a
 # red baseline rather than a missing optional dependency. Same shape as the existing
 # guards for `glyph` and `testcontainers.postgres`.
+pytestmark = pytest.mark.http
+
 pytest.importorskip("fastapi", reason="install the `http` extra to run these")
 
 from fastapi.testclient import TestClient

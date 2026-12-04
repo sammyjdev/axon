@@ -8,13 +8,30 @@ developer's real ~/.axon data root during tests.
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import atexit
 import hashlib
+import importlib.util
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
+
+# Door 17 (F1.1a): a variable of the guard's self-tests that reached this session from a
+# shell would quietly change what is guarded or counted. An inner session of a self-test
+# is told apart by its parent's count file, which exists only while the parent runs.
+_PARENT_SESSION = os.environ.get("AXON_NETGUARD_PARENT_SESSION")
+if not (_PARENT_SESSION and os.path.exists(_PARENT_SESSION)):
+    for _name in ("AXON_NETGUARD_TEST_PORT", "AXON_NETGUARD_COUNT_FILE"):
+        if _name in os.environ:
+            raise pytest.UsageError(
+                f"inherited {_name}: only the guard's self-tests set it; unset it"
+            )
 
 # Set before anything imports axon: the suite must never decrypt the operator's
 # credential store, which would hand real provider keys to every test.
@@ -40,6 +57,28 @@ _UNREACHABLE_PG_URL = "postgresql://axon:axon@127.0.0.1:1/axon_tests_have_no_dat
 #: The operator's real DSN as it looked before any fixture touched it. Kept so
 #: a test can assert the suite never points back at it.
 _OPERATOR_PG_URL = os.environ.get("AXON_PG_URL")
+
+# Door 17: in force before pytest imports any test module, and inherited by every child.
+# No default URL reaches a database, and a connect to the live port is refused and counted.
+os.environ["AXON_TEST_NETGUARD"] = "1"
+os.environ.pop("AXON_PG_URL", None)
+os.environ.pop("AXON_LESSONS_PG_URL", None)
+_SESSION_DIR = Path(tempfile.mkdtemp(prefix="axon-netguard-"))
+atexit.register(shutil.rmtree, _SESSION_DIR, ignore_errors=True)
+#: One line per refused connect of this session. It exists before its path is exported.
+_SESSION_COUNT = _SESSION_DIR / "refusals"
+_SESSION_COUNT.touch()
+os.environ["AXON_NETGUARD_COUNT_FILE"] = str(_SESSION_COUNT)
+os.environ["AXON_NETGUARD_PARENT_SESSION"] = str(_SESSION_COUNT)
+
+# By path: a nested pytest session loads this file with no `tests` package to import.
+_NETGUARD_SPEC = importlib.util.spec_from_file_location(
+    "axon_netguard", Path(__file__).resolve().parent / "_netguard" / "__init__.py"
+)
+_netguard = importlib.util.module_from_spec(_NETGUARD_SPEC)
+_NETGUARD_SPEC.loader.exec_module(_netguard)
+_netguard.install()
+os.environ["PYTHONPATH"] = _netguard.guard_path(os.environ.get("PYTHONPATH"))
 
 #: The operator's real vault and engine root, captured at import for the same
 #: reason. The DSN guard below was written after the suite was caught writing to
@@ -132,6 +171,82 @@ def _live_file_fingerprint() -> dict[str, tuple[int, int, bytes]]:
     return fingerprint
 
 
+def _session_refusals() -> int:
+    try:
+        return len(_SESSION_COUNT.read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return 1  # the count is gone, so nothing shows that there was no refusal
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    if not sys.platform.startswith("linux"):
+        return
+    state = getattr(sys, "_axon_netguard", None)
+    missing = state.missing() if state is not None else ["audit hook"]
+    if missing:
+        raise pytest.UsageError(f"door 17 guard not installed: {', '.join(missing)}")
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    if _session_refusals():
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    terminalreporter.write_line(
+        f"door 17: {_session_refusals()} refused connection attempt(s) in this session"
+    )
+
+
+# Under CI a `pg` or `http` test that would skip fails instead: a missing extra or a
+# missing Docker must not look like a green run.
+_CI_MARKERS = {"pg", "http"}
+
+
+def _in_ci() -> bool:
+    return os.environ.get("CI") in ("1", "true")
+
+
+def _module_markers(path: Path) -> set[str]:
+    """The marker names of the file's `pytestmark`, read without importing it."""
+    try:
+        body = ast.parse(path.read_text(encoding="utf-8")).body
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return set()
+    return {
+        node.attr
+        for statement in body
+        if isinstance(statement, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in statement.targets)
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Attribute)
+    }
+
+
+def _fail_the_skip(report) -> None:
+    reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else report.longrepr
+    report.outcome = "failed"
+    report.longrepr = f"a pg or http test may not skip under CI: {reason}"
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_make_collect_report(collector: pytest.Collector):
+    outcome = yield
+    report = outcome.get_result()
+    if report.skipped and _in_ci() and isinstance(collector, pytest.Module):
+        if _module_markers(collector.path) & _CI_MARKERS:
+            _fail_the_skip(report)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item: pytest.Item):
+    outcome = yield
+    report = outcome.get_result()
+    if report.skipped and _in_ci() and not hasattr(report, "wasxfail"):
+        if any(item.get_closest_marker(name) for name in _CI_MARKERS):
+            _fail_the_skip(report)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _the_suite_never_writes_to_the_operators_files(
     request: pytest.FixtureRequest,
@@ -185,6 +300,28 @@ def _the_suite_never_writes_to_the_operators_files(
         )
 
 
+def _check_every_postgres_container() -> None:
+    """Make every PostgresContainer check its mapped port inside `start`.
+
+    `DbContainer.start` connects right after `DockerContainer.start`, so the check
+    belongs to the latter: nothing has connected or read the URL by then.
+    """
+    from testcontainers.core.container import DockerContainer
+    from testcontainers.postgres import PostgresContainer
+
+    if hasattr(DockerContainer.start, "_axon_netguard_original"):
+        return
+
+    def start(self, *args, **kwargs):
+        started = start._axon_netguard_original(self, *args, **kwargs)
+        if isinstance(self, PostgresContainer):
+            _netguard.check_container_port(self)
+        return started
+
+    start._axon_netguard_original = DockerContainer.start
+    DockerContainer.start = start
+
+
 @pytest.fixture(scope="session")
 def _shared_pg():
     """One Postgres container for the whole test session (or None if unavailable).
@@ -195,6 +332,8 @@ def _shared_pg():
     """
     try:
         from testcontainers.postgres import PostgresContainer
+
+        _check_every_postgres_container()
     except Exception:
         yield None
         return
@@ -207,7 +346,20 @@ def _shared_pg():
         yield None
 
 
+class GuardedTruncateRefused(RuntimeError):
+    """`_truncate_all` was given a database it must never empty."""
+
+
 async def _truncate_all(dsn: str) -> None:
+    # On its own, before any driver: it must not depend on the hooks of door 17.
+    target = urlsplit(dsn)
+    host, port = target.hostname or "", target.port or 5432
+    found = (host, port) if _netguard.is_guarded(host, port) else None
+    # The URL's own port says nothing about `?port=` or PGPORT: the libpq parser does.
+    found = found or _netguard.install().guarded_libpq_target((dsn,), {})
+    if found is not None:
+        raise GuardedTruncateRefused(f"refusing to truncate {found[0]}:{found[1]} (door 17)")
+
     import asyncpg
 
     con = await asyncpg.connect(dsn)
@@ -322,11 +474,16 @@ def _isolate_axon_engine(
         # what the "non-Postgres environments still run" note above intends.
         monkeypatch.setenv("AXON_PG_URL", _UNREACHABLE_PG_URL)
 
+    # A store is resolved from AXON_PG_URL on each open, but one test's process store
+    # must not serve the next (F1.1a).
+    if "axon.store.opening" in sys.modules:
+        process = sys.modules["axon.store.opening"]._Process
+        for name in ("store", "loop", "open_error"):
+            monkeypatch.setattr(process, name, None)
+
     # Best-effort redirect of the two module-level TraceStore singletons.
     # Import lazily so this conftest doesn't force a load when a test only
     # needs unrelated subsystems.
-    import sys
-
     if "axon.mcp.server" in sys.modules:
         from axon.observability.trace_store import TraceStore as _TS
 
@@ -356,14 +513,6 @@ def _isolate_axon_engine(
                 _CTS(SimpleNamespace(data_root=engine_dir / "data")),
             )
 
-        # Fourth module with the same shape, and the first one that reached the
-        # database rather than a file: `_outcome_store` is built from
-        # `_RUNTIME.pg_url` as it stood when the module loaded, so the
-        # AXON_PG_URL set above never reached it and `axon_record_outcome` wrote
-        # into the operator's live store. It did - on 2026-09-13 the real
-        # `outcome_record` held 21 rows keyed `outcome_target`, the tmp_path
-        # fixture repo of tests/mcp/test_repo_resolution.py.
-        #
         # Replace the whole RuntimeConfig, never mutate it: it is frozen.
         if hasattr(srv, "_RUNTIME"):
             import dataclasses as _dc
@@ -371,8 +520,6 @@ def _isolate_axon_engine(
             monkeypatch.setattr(
                 srv, "_RUNTIME", _dc.replace(srv._RUNTIME, pg_url=os.environ["AXON_PG_URL"])
             )
-        if hasattr(srv, "_outcome_store"):
-            monkeypatch.setattr(srv, "_outcome_store", None)
         # What `axon serve` learned from one test's environment must not decide
         # the next test's writes (F0.4b door 5).
         if hasattr(srv, "_SESSION_ROOT"):

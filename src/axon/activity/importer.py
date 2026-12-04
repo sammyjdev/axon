@@ -17,8 +17,8 @@ from typing import Literal
 
 from axon.activity.adapters.claude_code import parse_claude_code_session
 from axon.activity.adapters.codex import parse_codex_session
-from axon.activity.repository import PostgresActivityRepository
 from axon.identity import resolve_gates, workspace_is_restricted
+from axon.store.protocols import ActivityRepository
 
 Harness = Literal["claude-code", "codex"]
 
@@ -142,7 +142,7 @@ def import_skip_reason(
 
 
 async def import_transcript(
-    path: Path, repo: PostgresActivityRepository | None, *, dry_run: bool = False
+    path: Path, repo: ActivityRepository | None, *, dry_run: bool = False
 ) -> ImportResult:
     """Import what is new in `path`. `repo=None` (dry run without a database)
     parses the whole file; `dry_run` never writes."""

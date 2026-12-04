@@ -3,11 +3,13 @@ from datetime import UTC, datetime
 import asyncpg
 import pytest
 
+pytestmark = pytest.mark.pg
+
 pytest.importorskip("testcontainers.postgres")
 from testcontainers.postgres import PostgresContainer
 
 from axon.activity.models import ActivityEvent, ActivityFilters, ActivitySession, SourceCursor
-from axon.activity.repository import PostgresActivityRepository
+from axon.store.pg_activity_repository import PostgresActivityRepository
 from axon.activity.service import ActivityService
 from axon.activity.spool import spool_event
 
