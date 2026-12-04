@@ -38,18 +38,18 @@ These are proposals, not decisions; each one comes back as its own decision befo
 
 | Item | Proposed |
 | --- | --- |
-| F1.1c, F1.1d and the test fixture rebuild | moved to slice 3 |
-| F2.1, F2.2, F2.3 | in slice 4 (automatic retention in slice 6) |
+| F1.1c (storage import and cutover commands), F1.1d (SQLite becomes the default) and the test fixture rebuild | moved to slice 3 |
+| F2.1 (identity policy file), F2.2 (injection log and `axon audit`), F2.3 (retention, forget and export) | in slice 4 (automatic retention in slice 6) |
 | F2.4 (`axon why` per line) | deferred |
 | F2.5 (compaction rescue) | deferred; revisited in slice 5 |
 | F1.4 (optional local semantic search) | deferred |
-| F3.2, F3.3 | deferred |
+| F3.2 (launch with measured numbers), F3.3 (updated self-assessment) | deferred |
 | F2.6 (classifier) | stays paused |
 | F3.1 (open coding-memory benchmark) | becomes slice 7, internal version first |
 
 ## Storage, platforms and packaging
 
-- Storage today is a single Postgres instance. Embedded SQLite as the default store (F1.1b) is the goal: built after PR 1B and validated before any PyPI release.
+- Storage today is a single Postgres instance. Embedded SQLite as the default store (F1.1b) is the goal: built after the slice 1 storage change (a storage contract that records which agent wrote each memory, with migration of existing records) and validated before any PyPI release.
 - Native Windows (F1.2) is deferred, not removed.
 - One-command install from PyPI (F1.3, v0.2) is deferred.
 - `axon-context-mcp` 0.1.1 stays on PyPI until the new version is released; it predates the current design and should not be used. Install from source.

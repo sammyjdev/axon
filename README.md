@@ -146,7 +146,8 @@ activity history live there
 ([dec-121](docs/decisions/dec-121-postgres-unified-storage.md)), and lessons
 are found with Postgres full-text search. Redis, Qdrant, mem0 and pgvector were
 retired. Embedded SQLite as the default store is planned, not built yet: it comes
-after PR 1B and is validated before any PyPI release. Neo4j was evaluated and
+after the slice 1 storage change (recording which agent wrote each memory) and is
+validated before any PyPI release. Neo4j was evaluated and
 dropped separately ([dec-101](docs/decisions/dec-101-revoke-d4-drop-neo4j.md)).
 
 The primary transport is **MCP (stdio)**. A `.axon/context.md` file in the repo
@@ -220,8 +221,9 @@ goes through a reviewed plan before it is built, and no date is promised
   planned.** For a line of code, find the commit that introduced it and the agent
   session that produced that commit, computed locally, with no transcript sent to
   a remote service.
-- **Embedded SQLite as the default store, planned.** Built after PR 1B and
-  validated before any PyPI release; Postgres is the only store today.
+- **Embedded SQLite as the default store, planned.** Built after the slice 1
+  storage change (recording which agent wrote each memory) and validated before
+  any PyPI release; Postgres is the only store today.
 
 ---
 
