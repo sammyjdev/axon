@@ -7,10 +7,10 @@ statistics: the same input always gives the same output.
 
 The signal is term coverage: the share of the query's content terms (accents folded,
 casefolded, stopwords dropped, cut to a prefix so that inflections meet) that the best of
-the first candidates contains. The parameters below are uncalibrated defaults: the
-calibration on the development questions (plan 20261216-axon-fase2, criterion 32) hit its
-stop rule (at most 3 of 24 unanswered questions abstained, 6 needed), so no value was
-chosen from it and the rule was never measured on the final set. Keep the flag off.
+the first candidates contains. The parameters below are provisional defaults, not chosen
+from any measurement: on the development questions (plan 20261216-axon-fase2, criterion
+32) no setting abstained on more than 3 of 24 unanswered questions, 6 were needed, so the
+rule did not pass and was never measured on the final set. The flag stays off.
 """
 
 from __future__ import annotations
