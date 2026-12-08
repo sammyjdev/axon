@@ -479,9 +479,19 @@ async def axon_search_lessons(
     symptom). Optionally filter by ``kind`` (``agent-error`` / ``craft-lesson``)
     or by ``triggers`` overlap.
     """
+    from axon.config.runtime import recall_abstention  # noqa: PLC0415
+
     store = _get_lesson_store()
     await store.init()
-    results = await store.search(query, kind=kind, triggers=triggers, limit=limit)
+    if recall_abstention():
+        results = await store.search(
+            query, kind=kind, triggers=triggers, limit=limit, abstention=True
+        )
+        reason = getattr(results, "abstained", None)
+        if reason is not None:
+            return f"no lessons matching {query!r} (abstained: {reason})."
+    else:
+        results = await store.search(query, kind=kind, triggers=triggers, limit=limit)
     if not results:
         return f"no lessons matching {query!r}."
     return "\n".join(

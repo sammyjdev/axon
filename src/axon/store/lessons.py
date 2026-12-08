@@ -47,6 +47,20 @@ class LessonHandle:
     kind: str
     triggers: list[str]
 
+
+class LessonResults(list):
+    """The lessons a search returns. ``abstained`` holds the reason when the abstention
+    rule found that none of them fits (I-04); the list is then empty."""
+
+    def __init__(self, items=(), *, abstained: str | None = None) -> None:
+        super().__init__(items)
+        self.abstained = abstained
+
+
+def _lesson_text(row: asyncpg.Record) -> str:
+    """The searchable text of a lesson, as the abstention rule reads it."""
+    return " ".join([*row["triggers"], row["mistake"], row["tell"], row["fix"]])
+
 TABLE = "lessons"
 
 _DSN_ENV_VAR = "AXON_LESSONS_PG_URL"
@@ -212,7 +226,8 @@ class LessonStore:
         kind: str | None = None,
         triggers: list[str] | None = None,
         limit: int = 5,
-    ) -> list[LessonRecord]:
+        abstention: bool = False,
+    ) -> LessonResults:
         """Return up to ``limit`` lessons that share a word with ``query``, best first.
 
         Any query word can match (an OR of its stemmed lexemes); rank is cover
@@ -243,6 +258,13 @@ class LessonStore:
                 f"LIMIT {int(limit)}"
             )
             rows = await con.fetch(sql, *params)
+            if abstention:
+                from axon.recall.abstention import decide
+
+                verdict = decide(query, [_lesson_text(row) for row in rows])
+                if verdict.action == "abstain":
+                    # nothing was delivered, so nothing is credited (I-04, criterion 30)
+                    return LessonResults(abstained=verdict.reason)
             # Guarded HERE as well as inside: the rule is that delivery never depends on
             # measuring delivery, and a rule that only holds while the current
             # implementation is in place is not the rule.
@@ -255,7 +277,7 @@ class LessonStore:
                 logger.warning("lesson retrieval bookkeeping failed", exc_info=True)
         finally:
             await con.close()
-        return [self._row_to_lesson(row) for row in rows]
+        return LessonResults(self._row_to_lesson(row) for row in rows)
 
     async def catalog(self) -> list[LessonHandle]:
         """Every lesson's id, kind and triggers - and NOT a delivery.
