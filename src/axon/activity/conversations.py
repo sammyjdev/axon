@@ -27,6 +27,9 @@ async def search_conversations(
     hits = await repo.search_messages(query, project=project, harness=harness, limit=limit)
     return [
         f"{h['occurred_at']:%Y-%m-%d %H:%M} {h['session_id']} "
-        f"[{h['project'] or '-'}/{h['harness']}] {h['role']}: {snippet(h['text'], query)}"
+        f"[{h['project'] or '-'}/{h['harness']}] {h['role']}: "
+        # a message with no declared origin is shown marked (Fase 3)
+        + (f"{h['origin']} " if h.get("origin") else "")
+        + snippet(h["text"], query)
         for h in hits
     ]

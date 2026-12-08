@@ -16,6 +16,7 @@ import asyncpg
 
 from axon.identity import require_identity
 from axon.provenance import (
+    ORIGIN_UNKNOWN,
     check_existing,
     check_project,
     guard_refusals,
@@ -273,7 +274,7 @@ class PostgresSessionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT id, project, body, created_at FROM session_note"
+                "SELECT id, project, body, created_at, origin_agent FROM session_note"
                 " WHERE project=$1 AND identity_partition = $3"
                 " ORDER BY created_at DESC LIMIT $2",
                 project, limit, partition,
@@ -308,7 +309,8 @@ class PostgresSessionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT commit_hash, file_path, diff_summary, why, changed_at FROM code_change"
+                "SELECT commit_hash, file_path, diff_summary, why, changed_at, origin_agent"
+                " FROM code_change"
                 " WHERE file_path=$1 AND identity_partition = $3"
                 " ORDER BY changed_at DESC LIMIT $2",
                 file_path, limit, partition,
@@ -375,7 +377,7 @@ class PostgresSessionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT id, project, body, created_at FROM session_note"
+                "SELECT id, project, body, created_at, origin_agent FROM session_note"
                 " WHERE identity_partition = $1 ORDER BY created_at",
                 partition,
             )
@@ -386,7 +388,7 @@ class PostgresSessionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT commit_hash, file_path, diff_summary, why, changed_at"
+                "SELECT commit_hash, file_path, diff_summary, why, changed_at, origin_agent"
                 " FROM code_change WHERE identity_partition = $1 ORDER BY changed_at",
                 partition,
             )
@@ -397,11 +399,18 @@ class PostgresSessionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT id, agent, repo, started_at, ended_at, context_payload"
+                "SELECT id, agent, repo, started_at, ended_at, context_payload, origin_agent"
                 " FROM sessions WHERE identity_partition = $1 ORDER BY started_at",
                 partition,
             )
-        return [dict(r) for r in rows]
+        # a session with no declared origin carries the mark in its own key
+        return [
+            {
+                **{k: v for k, v in r.items() if k != "origin_agent"},
+                **({} if r["origin_agent"] else {"origin": ORIGIN_UNKNOWN}),
+            }
+            for r in rows
+        ]
 
     async def close(self) -> None:
         if self._pool is not None:

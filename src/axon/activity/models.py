@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_serializer
 
 from axon.core.repo_identity import resolve_repo_key
 
@@ -58,7 +58,21 @@ def resolve_activity_project_from_cwd(cwd: str | None) -> str | None:
     )
 
 
-class ActivityEvent(BaseModel):
+class _Origin(BaseModel):
+    """`origin` is `[origin unknown]` on an item read with no declared origin (Fase 3),
+    and None otherwise; a None origin is left out of every dump."""
+
+    origin: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_empty_origin(self, handler):  # noqa: ANN001, ANN202
+        data = handler(self)
+        if isinstance(data, dict) and data.get("origin") is None:
+            data.pop("origin", None)
+        return data
+
+
+class ActivityEvent(_Origin):
     event_id: str
     schema_version: int = 1
     harness: Literal["claude-code", "codex", "agy"]
@@ -83,7 +97,7 @@ class ActivityEvent(BaseModel):
         return v
 
 
-class ActivitySession(BaseModel):
+class ActivitySession(_Origin):
     session_id: str
     harness: Literal["claude-code", "codex", "agy"]
     source_id: str
@@ -129,3 +143,5 @@ class RecentSession:
     harness: str
     workspace: str | None
     last_at: datetime
+    #: `[origin unknown]` when the session has no declared origin (Fase 3)
+    origin: str | None = None

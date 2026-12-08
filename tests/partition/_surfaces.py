@@ -73,6 +73,8 @@ WRITE = {
     "cli.pending recover", "cli.session note", "cli.session save",
     "cli.consolidate propose", "cli.consolidate approve", "cli.consolidate apply",
     "cli.consolidate undo",
+    # sets the partition of legacy rows, with an adoption row
+    "cli.partition adopt-legacy",
 }
 
 NO_ITEM = {

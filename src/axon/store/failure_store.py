@@ -22,6 +22,7 @@ from axon.identity import require_identity
 from axon.provenance import (
     check_project,
     guard_refusals,
+    marked,
     read_partition,
     register_session,
     require_scope,
@@ -116,14 +117,18 @@ class FailureStore:
         self, project: str, *, min_occurrences: int = 2, limit: int = 10
     ) -> list[tuple[str, int]]:
         rows = await self._fetch(
-            "SELECT probable_cause, COUNT(*) AS occurrences"
+            "SELECT probable_cause, COUNT(*) AS occurrences,"
+            # a cause any of whose rows has no declared origin is delivered marked
+            " bool_and(origin_agent IS NOT NULL) AS origin_agent"
             " FROM failure_record WHERE project = $1 AND identity_partition = $4"
             " GROUP BY probable_cause"
             " HAVING COUNT(*) >= $2"
             " ORDER BY occurrences DESC, probable_cause ASC LIMIT $3",
             project, min_occurrences, limit, read_partition(),
         )
-        return [(str(row["probable_cause"]), int(row["occurrences"])) for row in rows]
+        return [
+            (marked(str(row["probable_cause"]), row), int(row["occurrences"])) for row in rows
+        ]
 
     async def _fetch(self, query: str, *params: object) -> list[asyncpg.Record]:
         con = await self._connect()
@@ -137,7 +142,8 @@ class FailureStore:
             id=row["id"],
             project=row["project"],
             operation=row["operation"],
-            error_message=row["error_message"],
+            # a row read with `SELECT *` has its origin: none, and the item is marked
+            error_message=marked(row["error_message"], row),
             probable_cause=row["probable_cause"],
             tags=json.loads(row["tags_json"]),
             created_at=row["created_at"],

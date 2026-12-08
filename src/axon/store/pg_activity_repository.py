@@ -18,9 +18,11 @@ from axon.activity.models import (
 )
 from axon.identity import require_identity
 from axon.provenance import (
+    ORIGIN_UNKNOWN,
     check_existing,
     check_project,
     guard_refusals,
+    marked,
     read_partition,
     register_session,
     require_scope,
@@ -75,6 +77,16 @@ async def _check_events(
         harness, source_ids, partition,
     )
     check_existing(found, partition)
+
+
+def _origin(row: asyncpg.Record) -> dict:
+    """`{"origin": "[origin unknown]"}` for a row with no declared origin, else {}."""
+    return {} if row["origin_agent"] else {"origin": ORIGIN_UNKNOWN}
+
+
+def _item(row: asyncpg.Record) -> dict:
+    """A row as a read delivers it: without `origin_agent`, marked when that is empty."""
+    return {**{k: v for k, v in row.items() if k != "origin_agent"}, **_origin(row)}
 
 
 class PostgresActivityRepository:
@@ -248,7 +260,7 @@ class PostgresActivityRepository:
                 """
                 SELECT
                     id, target_type, target_id, session_id,
-                    turn_id, event_id, relation, created_at
+                    turn_id, event_id, relation, created_at, origin_agent
                 FROM activity_evidence_links
                 WHERE target_type = $1 AND target_id = $2 AND identity_partition = $3
                 ORDER BY created_at ASC
@@ -257,7 +269,7 @@ class PostgresActivityRepository:
                 target_id,
                 partition,
             )
-            return [dict(row) for row in rows]
+            return [_item(row) for row in rows]
 
     async def list_sessions(
         self,
@@ -302,7 +314,7 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(sql, *args)
             
-        sessions = [ActivitySession(**dict(row)) for row in rows]
+        sessions = [ActivitySession(**dict(row), **_origin(row)) for row in rows]
         
         next_cursor = None
         if len(sessions) > limit:
@@ -398,7 +410,7 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT e.session_id, e.occurred_at, e.harness, s.project,
+                SELECT e.session_id, e.occurred_at, e.harness, s.project, e.origin_agent,
                        e.content->>'role' AS role, e.content->>'text' AS text
                 FROM activity_events e
                 LEFT JOIN activity_sessions s ON s.session_id = e.session_id
@@ -417,7 +429,7 @@ class PostgresActivityRepository:
                 limit,
                 read_partition(),
             )
-        return [dict(r) for r in rows]
+        return [_item(r) for r in rows]
 
     async def list_session_events(self, session_id: str) -> list[ActivityEvent]:
         """Every event of a session, oldest first."""
@@ -429,7 +441,7 @@ class PostgresActivityRepository:
                 session_id,
                 read_partition(),
             )
-        return [ActivityEvent(**dict(row)) for row in rows]
+        return [ActivityEvent(**dict(row), **_origin(row)) for row in rows]
 
     async def search_events(
         self, query: str, *, filters: ActivityFilters, limit: int, offset: int
@@ -483,7 +495,7 @@ class PostgresActivityRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(sql, *args)
-        return [ActivityEvent(**dict(row)) for row in rows]
+        return [ActivityEvent(**dict(row), **_origin(row)) for row in rows]
 
     async def activity_size_bytes(self) -> ActivitySize:
         pool = await self._ensure_pool()
@@ -536,7 +548,7 @@ class PostgresActivityRepository:
                 session_id,
                 read_partition(),
             )
-        return dict(row) if row else None
+        return _item(row) if row else None
 
     async def session_ids_for_transcript(self, path: str) -> list[str]:
         """Sessions imported from the transcript at `path`; their source_id is '<path>::<id>'."""
@@ -566,7 +578,7 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT event_id, call_id, kind, content, occurred_at
+                SELECT event_id, call_id, kind, content, occurred_at, origin_agent
                 FROM activity_events
                 WHERE session_id = $1 AND kind IN ('tool_call', 'tool_result')
                   AND identity_partition = $2
@@ -575,7 +587,7 @@ class PostgresActivityRepository:
                 session_id,
                 read_partition(),
             )
-        return [dict(r) for r in rows]
+        return [_item(r) for r in rows]
 
     async def find_commit_origins(self, commit: str) -> list[dict]:
         """Sessions that produced `commit` (full or short hash), with the link's event time."""
@@ -583,7 +595,7 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT s.session_id, s.harness, s.project, s.workspace,
+                SELECT s.session_id, s.harness, s.project, s.workspace, s.origin_agent,
                        l.event_id, COALESCE(e.occurred_at, s.created_at) AS occurred_at
                 FROM activity_evidence_links l
                 JOIN activity_sessions s ON s.session_id = l.session_id
@@ -597,7 +609,7 @@ class PostgresActivityRepository:
                 commit,
                 read_partition(),
             )
-        return [dict(r) for r in rows]
+        return [_item(r) for r in rows]
 
     async def last_user_prompts(
         self, session_id: str, *, before, limit: int = 3
@@ -607,7 +619,8 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT COALESCE(content->>'text', content->'content'->0->>'text') AS text
+                SELECT COALESCE(content->>'text', content->'content'->0->>'text') AS text,
+                       origin_agent
                 FROM activity_events
                 WHERE session_id = $1 AND kind = 'message' AND occurred_at <= $2
                   AND content->>'role' = 'user'
@@ -622,7 +635,7 @@ class PostgresActivityRepository:
                 limit,
                 read_partition(),
             )
-        return [r["text"] for r in reversed(rows)]
+        return [marked(r["text"], r) for r in reversed(rows)]
 
     async def recent_sessions(self, project: str, *, limit: int) -> list[RecentSession]:
         """The last `limit` main sessions of `project`, newest activity first.
@@ -635,7 +648,7 @@ class PostgresActivityRepository:
             try:
                 rows = await con.fetch(
                     """
-                    SELECT s.session_id, s.harness, s.workspace, l.last_at
+                    SELECT s.session_id, s.harness, s.workspace, l.last_at, s.origin_agent
                     FROM activity_sessions s
                     JOIN LATERAL (
                         SELECT max(occurred_at) AS last_at FROM activity_events e
@@ -657,7 +670,7 @@ class PostgresActivityRepository:
         return [
             RecentSession(
                 session_id=r["session_id"], harness=r["harness"],
-                workspace=r["workspace"], last_at=r["last_at"],
+                workspace=r["workspace"], last_at=r["last_at"], origin=_origin(r).get("origin"),
             )
             for r in rows
         ]

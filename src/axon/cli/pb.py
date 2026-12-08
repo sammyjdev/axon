@@ -1944,6 +1944,85 @@ def why(
 # ---------------------------------------------------------------------------
 
 
+partition_app = typer.Typer(help="Partição de identidade dos itens (Fase 3)")
+
+
+@partition_app.command("adopt-legacy")
+def adopt_legacy(
+    partition: str = typer.Option(..., "--partition", help="client | employer | personal"),
+    project: str | None = typer.Option(None, "--project", help="Os itens antigos deste projeto"),
+    unscoped: bool = typer.Option(False, "--unscoped", help="Os itens antigos sem projeto"),
+) -> None:
+    """Adopt the legacy rows (written before 0013) of one project, or those with no
+    project, into a partition. A person at a terminal types the partition back."""
+    from axon.store import adoption
+
+    if (project is None) == (not unscoped):
+        raise typer.BadParameter("give exactly one of --project <name> or --unscoped")
+    partition = provenance.check_partition(partition)
+    if project is not None and partition != provenance.EMPLOYER and (
+        provenance._is_work_project(project)  # noqa: SLF001 - the one rule of work_projects
+    ):
+        raise provenance.ScopeRefused(
+            "work_project", f"{project} is a work project: it is adopted only into employer")
+    if not adoption.is_terminal():
+        raise provenance.ScopeRefused("not_interactive", "run it at a terminal")
+    try:
+        capture_identity.require_identity(record=False)
+    except IdentityMissingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    scope = adoption.AdoptionScope(project)
+
+    async def _targets() -> list[tuple[str, str, tuple[str, ...]]]:
+        """(name, dsn, tables) per database: the store, then the legacy lessons one."""
+        from axon.store import open_store
+        from axon.store.lessons import resolve_lessons_dsn
+
+        async with open_store("default") as opened:
+            await opened.ready()
+            found = [("store", opened.dsn, tuple(adoption.PROJECT_OF))]
+            if opened.lessons_location != "identity":
+                lessons_dsn = resolve_lessons_dsn()
+                await opened.lessons.init()  # the 0013 part of the legacy database
+                if lessons_dsn != opened.dsn:
+                    found.append(("legacy lessons", lessons_dsn, ("lessons",)))
+            return found
+
+    async def _counts(targets) -> list[dict[str, int]]:
+        return [await adoption.legacy_counts_at(dsn, scope, tables) for _, dsn, tables in targets]
+
+    targets = asyncio.run(_targets())
+    counts = asyncio.run(_counts(targets))
+    project_label = project if project is not None else "(no project)"
+    for (name, _, _), per_table in zip(targets, counts, strict=True):
+        for table, count in per_table.items():
+            if count:
+                typer.echo(f"{name}: {table} [{project_label}] {count} legacy row(s)")
+    total = sum(sum(c.values()) for c in counts)
+    if total == 0:
+        typer.echo(f"nothing to adopt in {scope.label}: 0 rows changed")
+        return
+    typed = typer.prompt(f"Type the partition ({partition}) to adopt these {total} rows")
+    if typed.strip() != partition:
+        raise provenance.ScopeRefused("not_confirmed", "the typed partition does not match")
+
+    adoption_id = uuid.uuid4().hex
+    user, terminal = adoption.os_user(), adoption.terminal_name()
+
+    async def _adopt(name: str, dsn: str, tables: tuple[str, ...]) -> dict[str, int]:
+        return await adoption.adopt_at(
+            dsn, adoption_id=adoption_id, partition=partition, scope=scope,
+            tables=tables, user=user, terminal=terminal)
+
+    for index, (name, dsn, tables) in enumerate(targets):
+        if index:
+            adoption.after_store_commit()
+        changed = asyncio.run(_adopt(name, dsn, tables))
+        typer.echo(f"{name}: adopted {sum(changed.values())} row(s) into {partition}"
+                   f" (adoption {adoption_id})")
+
+
 def main() -> None:
     app()
 

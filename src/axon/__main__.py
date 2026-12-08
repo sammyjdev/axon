@@ -543,6 +543,7 @@ from axon.cli.pb import (  # noqa: E402
     doctor,
     hooks_app,
     note,
+    partition_app,
     pending_app,
     profile_app,
     require_identity_or_exit,
@@ -558,6 +559,7 @@ from axon.cli.pb import init as pb_bootstrap  # noqa: E402
 app.add_typer(activity_app, name="activity")
 app.add_typer(adr_app, name="adr")
 app.add_typer(hooks_app, name="hooks")
+app.add_typer(partition_app, name="partition")
 app.add_typer(pending_app, name="pending")
 app.add_typer(profile_app, name="profile")
 app.add_typer(session_app, name="session")

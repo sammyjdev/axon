@@ -37,7 +37,10 @@ async def _explain_commit(repo, store, directory: Path, ref: str) -> str:
     for o in origins:
         when = o["occurred_at"].strftime("%Y-%m-%d %H:%M")
         project = o["project"] or "-"
-        lines.append(f"  session {o['session_id']}  {o['harness']}  project {project}  {when}")
+        mark = f"  {o['origin']}" if o.get("origin") else ""  # no declared origin (Fase 3)
+        lines.append(
+            f"  session {o['session_id']}  {o['harness']}  project {project}  {when}{mark}"
+        )
         prompts = await repo.last_user_prompts(o["session_id"], before=o["occurred_at"], limit=3)
         for p in prompts:
             lines.append(f"    prompt: {_oneline(p)}")

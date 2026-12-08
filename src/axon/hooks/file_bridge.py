@@ -43,9 +43,10 @@ def _session_pointer(session: RecentSession) -> str:
         last = last.replace(tzinfo=UTC)
     else:
         last = last.astimezone(UTC)
+    mark = f" · {session.origin}" if session.origin else ""
     return (
         f"Last session: {last:%Y-%m-%d %H:%M} UTC · {session.harness} · "
-        f"`{session.session_id[:8]}`"
+        f"`{session.session_id[:8]}`{mark}"
     )
 
 

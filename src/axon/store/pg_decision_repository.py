@@ -22,6 +22,7 @@ from axon.provenance import (
     check_existing,
     check_project,
     guard_refusals,
+    marked,
     read_partition,
     register_session,
     require_scope,
@@ -35,6 +36,15 @@ if TYPE_CHECKING:
 
 #: Advisory lock key that serialises new-decision inserts ("axondec1").
 _DECISION_ID_LOCK = 0x61786F6E64656331
+
+
+def _decision(row: asyncpg.Record) -> Decision:
+    """The decision of a row; marked `[origin unknown]` when it has no declared origin
+    (model_copy: the mark may take the summary past its maximum length)."""
+    decision = Decision(**row["frontmatter"])
+    if row["origin_agent"]:
+        return decision
+    return decision.model_copy(update={"summary": marked(decision.summary, row)})
 
 
 @dataclass(frozen=True)
@@ -122,13 +132,13 @@ class PostgresDecisionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT frontmatter FROM decisions"
+                "SELECT frontmatter, origin_agent FROM decisions"
                 " WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(frontmatter->'symbols') v"
                 "               WHERE v = $1) AND identity_partition = $2"
                 " ORDER BY created_at DESC",
                 symbol_id, partition,
             )
-        return [Decision(**r["frontmatter"]) for r in rows]
+        return [_decision(r) for r in rows]
 
     async def find_decision_by_git_hash(
         self, git_hash: str, *, repo: str | None = None
@@ -136,7 +146,7 @@ class PostgresDecisionRepository:
         params: list = [git_hash, read_partition()]
         pool = await self._ensure_pool()
         sql = (
-            "SELECT frontmatter FROM decisions WHERE frontmatter->>'git_hash' = $1"
+            "SELECT frontmatter, origin_agent FROM decisions WHERE frontmatter->>'git_hash' = $1"
             " AND identity_partition = $2"
         )
         if repo is not None:
@@ -147,29 +157,30 @@ class PostgresDecisionRepository:
             rows = await con.fetch(sql, *params)
         if not rows:
             return None
-        return Decision(**rows[0]["frontmatter"])
+        return _decision(rows[0])
 
     async def find_decisions_by_git_hash(self, git_hash: str) -> list[Decision]:
         partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT frontmatter FROM decisions WHERE frontmatter->>'git_hash' = $1"
+                "SELECT frontmatter, origin_agent FROM decisions"
+                " WHERE frontmatter->>'git_hash' = $1"
                 " AND identity_partition = $2 ORDER BY created_at",
                 git_hash, partition,
             )
-        return [Decision(**r["frontmatter"]) for r in rows]
+        return [_decision(r) for r in rows]
 
     async def find_decisions_by_repo(self, repo: str, limit: int = 20) -> list[Decision]:
         partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT frontmatter FROM decisions WHERE frontmatter->>'repo' = $1"
+                "SELECT frontmatter, origin_agent FROM decisions WHERE frontmatter->>'repo' = $1"
                 " AND identity_partition = $3 ORDER BY created_at DESC LIMIT $2",
                 repo, limit, partition,
             )
-        return [Decision(**r["frontmatter"]) for r in rows]
+        return [_decision(r) for r in rows]
 
     async def find_injectable(
         self, repo: str, file: str | Path | None = None
@@ -187,7 +198,7 @@ class PostgresDecisionRepository:
         async with pool.acquire() as con:
             if file_key is None:
                 rows = await con.fetch(
-                    "SELECT frontmatter FROM decisions"
+                    "SELECT frontmatter, origin_agent FROM decisions"
                     " WHERE frontmatter->>'repo' = $1 AND identity_partition = $2"
                     " AND frontmatter->>'status' = 'active'"
                     " ORDER BY created_at DESC, id DESC",
@@ -195,7 +206,7 @@ class PostgresDecisionRepository:
                 )
             else:
                 rows = await con.fetch(
-                    "SELECT frontmatter FROM decisions"
+                    "SELECT frontmatter, origin_agent FROM decisions"
                     " WHERE frontmatter->>'repo' = $1 AND identity_partition = $3"
                     " AND frontmatter->>'status' = 'active'"
                     " AND EXISTS ("
@@ -216,7 +227,7 @@ class PostgresDecisionRepository:
                 repo, partition,
             )
         return InjectableDecisions(
-            active=[Decision(**row["frontmatter"]) for row in rows],
+            active=[_decision(row) for row in rows],
             draft_count=int(draft_count or 0),
         )
 
@@ -225,11 +236,11 @@ class PostgresDecisionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT frontmatter FROM decisions WHERE identity_partition = $1"
+                "SELECT frontmatter, origin_agent FROM decisions WHERE identity_partition = $1"
                 " ORDER BY created_at",
                 partition,
             )
-        return [Decision(**r["frontmatter"]) for r in rows]
+        return [_decision(r) for r in rows]
 
     async def latest_decision_ts(self) -> datetime | None:
         partition = read_partition()
@@ -341,14 +352,14 @@ class PostgresDecisionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT id, project, title, context, decision, rationale, created_at, provenance"
-                " FROM adr WHERE project=$1 AND identity_partition = $3"
+                "SELECT id, project, title, context, decision, rationale, created_at, provenance,"
+                " origin_agent FROM adr WHERE project=$1 AND identity_partition = $3"
                 " ORDER BY created_at DESC LIMIT $2",
                 project, limit, partition,
             )
         return [
             ADR(
-                id=r["id"], project=r["project"], title=r["title"], context=r["context"],
+                id=r["id"], project=r["project"], title=marked(r["title"], r), context=r["context"],
                 decision=r["decision"], rationale=r["rationale"],
                 created_at=r["created_at"], provenance=r["provenance"],
             )

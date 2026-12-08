@@ -23,11 +23,11 @@ import functools
 import os
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import ParamSpec, TypeVar
+from typing import Any, ParamSpec, TypeVar
 
 import click
 
@@ -173,6 +173,16 @@ def read_partition() -> str:
     if replaying is not None:
         return replaying.partition
     return check_partition(_read().partition)
+
+
+#: The mark of an item with no declared origin (a legacy item, adopted): every read
+#: puts it before the item's text, so no surface delivers it as one with an origin.
+ORIGIN_UNKNOWN = "[origin unknown]"
+
+
+def marked(text: str, row: Mapping[str, Any]) -> str:
+    """`text` as a read delivers it: marked when the row has no declared origin."""
+    return text if row["origin_agent"] else f"{ORIGIN_UNKNOWN} {text}"
 
 
 def partition_line(partition: str | None = None) -> str:

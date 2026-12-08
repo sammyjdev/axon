@@ -19,6 +19,7 @@ from axon.identity import require_identity
 from axon.provenance import (
     check_project,
     guard_refusals,
+    marked,
     read_partition,
     register_session,
     require_scope,
@@ -127,7 +128,8 @@ class OutcomeStore:
             id=row["id"],
             project=row["project"],
             context=row["context"],
-            summary=row["summary"],
+            # a row read with `SELECT *` has its origin: none, and the item is marked
+            summary=marked(row["summary"], row),
             outcome=row["outcome"],
             tags=json.loads(row["tags_json"]),
             created_at=row["created_at"],

@@ -215,4 +215,6 @@ def test_every_sql_write_is_guarded():
     expected |= {"PostgresSessionRepository._upsert_session_memory"}
     # I-03 (chain 20261216-axon-fase2): consolidation writes only its own schema, guarded too
     expected |= {"_event", "_propose", "_apply"}
+    # Fase 3 S4: adopt-legacy sets the partition of legacy rows (audited by the 0013 guard)
+    expected |= {"adopt"}
     assert set(found) - _ALLOWLIST == expected

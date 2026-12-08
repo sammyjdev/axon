@@ -58,7 +58,10 @@ commit, or behind a file's last five commits). Sub-apps:
 operational activity history; `link-commits [--session ID | --all]` records which
 session produced each commit, read by `why`),
 `axon consolidate {propose,approve,apply,undo,view,drifted}` (I-03: joins exact duplicate decisions
-in the separate area of migration 0012; the origin is never written, see docs/storage.md).
+in the separate area of migration 0012; the origin is never written, see docs/storage.md),
+`axon partition {adopt-legacy}` (`adopt-legacy --partition <p> (--project <name> | --unscoped)`, Fase 3: a
+person at a terminal gives the rows written before migration 0013 a partition; they stay
+read-only and every read marks them `[origin unknown]`, see docs/storage.md).
 
 Removed by dec-138: `search`, `sync`, `index-dev`, `index-vault`,
 `index-compare`, `index-prune-legacy`, `scan`, `ingest-vault`,

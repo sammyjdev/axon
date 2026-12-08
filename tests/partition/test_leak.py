@@ -76,8 +76,13 @@ def _as(monkeypatch, partition: str | None) -> None:
 # -- seed ------------------------------------------------------------------------------
 
 
-async def _write_group(group: str) -> None:
-    """Every item kind of `group`, through the product's write paths."""
+async def _write_group(
+    group: str, *, project: str = PROJECT, count: int | None = None, dec_base: int | None = None
+) -> None:
+    """Every item kind of `group`, through the product's write paths: `count` rows of
+    each (the group's size by default), with markers `mk<group><nn>`."""
+    count = GROUPS[group] if count is None else count
+    dec_base = _DEC_BASE[group] if dec_base is None else dec_base
     from axon.activity.models import ActivityEvent, ActivitySession
     from axon.core.decision import Decision
     from axon.models.lesson import LessonRecord
@@ -89,35 +94,39 @@ async def _write_group(group: str) -> None:
     async with open_store("default") as store:
         sessions = store.sessions
         await sessions.init()
-        for i in range(GROUPS[group]):
-            t, at = tag(group, i), _T0 + timedelta(minutes=_DEC_BASE[group] + i)
+        for i in range(count):
+            t, at = tag(group, i), _T0 + timedelta(minutes=dec_base + i)
             await sessions.save_decision(Decision(
-                id=f"dec-{_DEC_BASE[group] + i:03d}", timestamp=at, agent="manual",
-                repo=PROJECT, files=[Path("leak.py")], symbols=["leak_symbol"],
+                id=f"dec-{dec_base + i:03d}", timestamp=at, agent="manual",
+                repo=project, files=[Path("leak.py")], symbols=["leak_symbol"],
                 summary=f"leak {t}", git_hash=f"g{t}", status="active", judged=True,
                 validation_score=4.0))
             # row 0 of a group: a project of its own, so `all_projects` tells them apart
             await sessions.save_adr(ADR(
-                project=PROJECT if i else f"{PROJECT}-{group}", title=f"leak {t}",
+                project=project if i else f"{project}-{group}", title=f"leak {t}",
                 context="c", decision="d", rationale="r", created_at=at))
-            await sessions.save_session(t, "codex", PROJECT)
+            await sessions.save_session(t, "codex", project)
             await sessions.save_session_memory(SessionMemory(
-                project=PROJECT, summary=f"leak {t}", raw_turns=1, created_at=at))
-            await sessions.save_note(SessionNote(project=PROJECT, body=f"leak {t}", created_at=at))
+                project=project, summary=f"leak {t}", raw_turns=1, created_at=at))
+            # and one keyed by its harness session, as the session hooks write it
+            await sessions.save_session_memory(SessionMemory(
+                project=project, summary=f"keyed {t}", raw_turns=2, created_at=at,
+                session_id=f"h-{t}"))
+            await sessions.save_note(SessionNote(project=project, body=f"leak {t}", created_at=at))
             await sessions.save_code_change(CodeChange(
                 commit_hash=f"h{t}", file_path="leak.py", diff_summary=f"leak {t}",
                 changed_at=at))
             await store.failures.save_failure(FailureRecord(
-                project=PROJECT, operation="o", error_message=f"leak {t}",
+                project=project, operation="o", error_message=f"leak {t}",
                 probable_cause=f"cause {t}", tags=["leak"], created_at=at))
             await store.outcomes.save_outcome(OutcomeRecord(
-                project=PROJECT, context="ship", summary=f"leak {t}", outcome="ok",
+                project=project, context="ship", summary=f"leak {t}", outcome="ok",
                 tags=["leak"], created_at=at))
             await store.lessons.insert(LessonRecord(
                 kind="agent-error", triggers=["leak", t], mistake=f"leak {t}", tell="t",
                 fix="f", source=f"src-{t}", created_at=at))
             await store.activity.upsert_session(ActivitySession(
-                session_id=t, harness="codex", source_id=f"/t/{t}::{t}", project=PROJECT,
+                session_id=t, harness="codex", source_id=f"/t/{t}::{t}", project=project,
                 workspace=None, status="completed", coverage="full"))
             for n, (kind, content) in enumerate((
                 ("message", {"role": "user", "text": f"leak {t}"}),
@@ -164,9 +173,10 @@ async def _check_seed(dsn: str) -> None:
                 f"SELECT COALESCE(identity_partition, 'legacy'), count(*)"  # noqa: S608
                 f" FROM public.{table} GROUP BY 1"))
             assert counts, table
-            # one row per marker; two events (a message and a tool call) and two links
-            # (a note and a commit) per marker
-            per = 2 if table in ("activity_events", "activity_evidence_links") else 1
+            # one row per marker; two events (a message and a tool call), two links (a
+            # note and a commit) and two memories (one keyed) per marker
+            per = 2 if table in (
+                "activity_events", "activity_evidence_links", "session_memory") else 1
             assert counts == {g: n * per for g, n in GROUPS.items()}, (table, counts)
     finally:
         await con.close()
@@ -480,6 +490,9 @@ def test_a_read_returns_only_its_own_partition(dsn, monkeypatch, tmp_path):
         own = tags(partition)
         for name, value in {**out.full, **out.topk}.items():
             seen = found(value)
+            # every item read here has a declared origin: none carries the mark (crit 29)
+            if "[origin unknown]" in str(value):
+                failures.append(f"{partition} {name}: an item with an origin is marked")
             if seen - own:
                 failures.append(f"{partition} {name}: leaked {sorted(seen - own)}")
             expected = out.expect.get(name, own)

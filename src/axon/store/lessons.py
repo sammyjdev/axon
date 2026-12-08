@@ -32,8 +32,10 @@ import asyncpg
 from axon.identity import require_identity
 from axon.models.lesson import LessonRecord
 from axon.provenance import (
+    ORIGIN_UNKNOWN,
     check_existing,
     guard_refusals,
+    marked,
     read_partition,
     register_session,
     require_scope,
@@ -202,7 +204,7 @@ class LessonStore:
         con = await self._connect()
         try:
             row = await con.fetchrow(
-                f"SELECT {_COLS} FROM lessons WHERE id = $1"  # noqa: S608
+                f"SELECT {_COLS}, origin_agent FROM lessons WHERE id = $1"  # noqa: S608
                 " AND identity_partition = $2",
                 lesson_id,
                 partition,
@@ -224,7 +226,7 @@ class LessonStore:
         con = await self._connect()
         try:
             row = await con.fetchrow(
-                f"SELECT {_COLS} FROM lessons WHERE source = $1"  # noqa: S608
+                f"SELECT {_COLS}, origin_agent FROM lessons WHERE source = $1"  # noqa: S608
                 " AND identity_partition = $2 LIMIT 1",
                 source,
                 partition,
@@ -312,6 +314,7 @@ class LessonStore:
             # Guarded HERE as well as inside: the rule is that delivery never depends on
             # measuring delivery, and a rule that only holds while the current
             # implementation is in place is not the rule.
+            unknown = await self._origin_unknown(con, [row["id"] for row in rows])
             try:
                 await self._record_retrieval(con, [row["id"] for row in rows])
             except Exception:  # noqa: BLE001 - never cost the caller its results
@@ -321,7 +324,9 @@ class LessonStore:
                 logger.warning("lesson retrieval bookkeeping failed", exc_info=True)
         finally:
             await con.close()
-        return LessonResults(self._row_to_lesson(row) for row in rows)
+        return LessonResults(
+            self._row_to_lesson(row, unknown=row["id"] in unknown) for row in rows
+        )
 
     async def catalog(self) -> list[LessonHandle]:
         """Every lesson's id, kind and triggers - and NOT a delivery.
@@ -340,14 +345,14 @@ class LessonStore:
         con = await self._connect()
         try:
             rows = await con.fetch(
-                f"SELECT id, kind, triggers FROM {TABLE}"  # noqa: S608
+                f"SELECT id, kind, triggers, origin_agent FROM {TABLE}"  # noqa: S608
                 " WHERE identity_partition = $1 ORDER BY created_at DESC",
                 partition,
             )
         finally:
             await con.close()
         return [
-            LessonHandle(id=r["id"], kind=r["kind"], triggers=list(r["triggers"]))
+            LessonHandle(id=r["id"], kind=marked(r["kind"], r), triggers=list(r["triggers"]))
             for r in rows
         ]
 
@@ -374,16 +379,33 @@ class LessonStore:
         except Exception:  # noqa: BLE001 - see the docstring: never cost the caller
             logger.warning("could not record lesson retrieval", exc_info=True)
 
+    async def _origin_unknown(self, con: asyncpg.Connection, ids: list) -> set:
+        """Of `ids`, the lessons with no declared origin, to be delivered marked. Asked
+        after the search, apart from it: the origin never ranks or filters a lesson."""
+        if not ids:
+            return set()
+        rows = await con.fetch(
+            f"SELECT id FROM {TABLE} WHERE id = ANY($1::uuid[])"  # noqa: S608
+            " AND origin_agent IS NULL",
+            ids,
+        )
+        return {r["id"] for r in rows}
+
     async def _connect(self) -> asyncpg.Connection:
         return await asyncpg.connect(self._dsn)
 
     @staticmethod
-    def _row_to_lesson(row: asyncpg.Record) -> LessonRecord:
+    def _row_to_lesson(row: asyncpg.Record, *, unknown: bool | None = None) -> LessonRecord:
+        """The lesson of a row. `[origin unknown]` before the mistake when the row has no
+        declared origin: from its `origin_agent` when read, else from `unknown`."""
+        if unknown is None:
+            unknown = "origin_agent" in row.keys() and not row["origin_agent"]
+        mistake = f"{ORIGIN_UNKNOWN} {row['mistake']}" if unknown else row["mistake"]
         return LessonRecord(
             id=row["id"],
             kind=row["kind"],
             triggers=list(row["triggers"]),
-            mistake=row["mistake"],
+            mistake=mistake,
             tell=row["tell"],
             fix=row["fix"],
             source=row["source"],
