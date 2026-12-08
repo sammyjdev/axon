@@ -56,7 +56,9 @@ commit, or behind a file's last five commits). Sub-apps:
 `axon profile {list,use,show,create,export}`,
 `axon activity {run,import,collect,export,search,show,backfill,link-commits}` (dec-136
 operational activity history; `link-commits [--session ID | --all]` records which
-session produced each commit, read by `why`).
+session produced each commit, read by `why`),
+`axon consolidate {propose,approve,apply,undo}` (I-03: joins exact duplicate decisions
+in the separate area of migration 0012; the origin is never written, see docs/storage.md).
 
 Removed by dec-138: `search`, `sync`, `index-dev`, `index-vault`,
 `index-compare`, `index-prune-legacy`, `scan`, `ingest-vault`,

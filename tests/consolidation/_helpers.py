@@ -71,3 +71,98 @@ async def insert_decision(con: asyncpg.Connection, n: int, repo: str = "demo-a")
         f"Texto sintetico {n}",
         n,
     )
+
+
+async def last_kind(con: asyncpg.Connection, act_id: int) -> str | None:
+    return await con.fetchval(
+        "SELECT kind FROM consolidation.act_event WHERE act_id = $1 ORDER BY id DESC LIMIT 1",
+        act_id)
+
+
+async def acts_by_state(con: asyncpg.Connection, partition: str) -> dict[str, list[int]]:
+    out: dict[str, list[int]] = {}
+    for r in await con.fetch(
+        "SELECT a.id, (SELECT kind FROM consolidation.act_event e WHERE e.act_id = a.id"
+        " ORDER BY e.id DESC LIMIT 1) AS kind FROM consolidation.act a WHERE a.partition = $1"
+        " ORDER BY a.id", partition):
+        out.setdefault(r["kind"], []).append(r["id"])
+    return out
+
+
+async def source_sets(con: asyncpg.Connection, partition: str) -> set[frozenset[str]]:
+    sets: dict[int, set[str]] = {}
+    for r in await con.fetch(
+        "SELECT s.act_id, s.source_id FROM consolidation.act_source s"
+        " JOIN consolidation.act a ON a.id = s.act_id WHERE a.partition = $1", partition):
+        sets.setdefault(r["act_id"], set()).add(r["source_id"])
+    return {frozenset(v) for v in sets.values()}
+
+
+async def act_of(con: asyncpg.Connection, source_id: str) -> int:
+    return await con.fetchval(
+        "SELECT act_id FROM consolidation.act_source WHERE source_id = $1 ORDER BY act_id LIMIT 1",
+        source_id)
+
+
+async def forge_act(con: asyncpg.Connection, partition: str, ids: list[str],
+                    kind: str = "approved") -> int:
+    """An act written by hand, for refusals that a normal propose cannot reach."""
+    act = await con.fetchval(
+        "INSERT INTO consolidation.act (partition, decider, group_key, source_set_hash, watermark)"
+        " VALUES ($1, 'test:forged', 'k', $2, 'w') RETURNING id",
+        partition, f"forged-{'-'.join(ids)}-{kind}")
+    for sid in ids:
+        await con.execute(
+            "INSERT INTO consolidation.act_source"
+            " (act_id, source_id, fingerprint, repo, status, ts, git_hash)"
+            " SELECT $1, id, consolidation.fingerprint(frontmatter, body, vault_path, created_at),"
+            " frontmatter->>'repo', frontmatter->>'status', created_at, frontmatter->>'git_hash'"
+            " FROM public.decisions WHERE id = $2", act, sid)
+    await con.execute(
+        "INSERT INTO consolidation.act_event (act_id, kind, actor) VALUES ($1, $2, 'test')",
+        act, kind)
+    return act
+
+
+class Decisions:
+    """The real repository on a test database: what `axon` itself uses to write decisions."""
+
+    def __init__(self, dsn: str) -> None:
+        from axon.store.pg_decision_repository import PostgresDecisionRepository
+
+        self.repo = PostgresDecisionRepository(dsn)
+
+    async def get(self, decision_id: str):
+        from axon.core.decision import Decision
+
+        pool = await self.repo._ensure_pool()  # noqa: SLF001
+        fm = await pool.fetchval("SELECT frontmatter FROM decisions WHERE id = $1", decision_id)
+        return Decision(**fm)
+
+    async def add_like(self, like_id: str, **changes) -> str:
+        base = await self.get(like_id)
+        stored = await self.repo.add_decision(base.model_copy(update={"id": "dec-001", **changes}))
+        return stored.id
+
+    async def save(self, decision) -> None:
+        await self.repo.save_decision(decision)
+
+    async def close(self) -> None:
+        if self.repo._pool is not None:  # noqa: SLF001
+            await self.repo._pool.close()  # noqa: SLF001
+
+
+def run_cli(*argv: str) -> tuple[int, str]:
+    """`axon consolidate ...` through typer, in a thread so it may call asyncio.run."""
+    import concurrent.futures
+
+    from typer.testing import CliRunner
+
+    from axon.__main__ import app
+
+    def go():
+        result = CliRunner().invoke(app, ["consolidate", *argv])
+        return result.exit_code, result.output
+
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        return pool.submit(go).result()
