@@ -5,12 +5,14 @@
 CREATE SCHEMA IF NOT EXISTS consolidation;
 
 -- Fingerprint of a whole decisions row (frontmatter, body, vault_path, created_at).
+-- The time is written with an explicit format, so DateStyle and TimeZone do not change it.
 CREATE OR REPLACE FUNCTION consolidation.fingerprint(
     fm jsonb, body text, vault_path text, created_at timestamptz
-) RETURNS text LANGUAGE sql IMMUTABLE AS $f$
+) RETURNS text LANGUAGE sql STABLE AS $f$
     SELECT encode(sha256(convert_to(
         fm::text || E'\x1f' || COALESCE(body, '') || E'\x1f' || COALESCE(vault_path, '')
-        || E'\x1f' || (created_at AT TIME ZONE 'UTC')::text, 'UTF8')), 'hex')
+        || E'\x1f' || to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'),
+        'UTF8')), 'hex')
 $f$;
 
 -- A consolidation transaction (SET LOCAL axon.consolidating = 'on') never writes the origin.

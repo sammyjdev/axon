@@ -177,3 +177,20 @@ async def test_t02_ac2_two_connections_only_the_consolidating_one_is_refused(dsn
     finally:
         await other.close()
         await con.close()
+
+
+async def test_t14_ac14_fingerprint_does_not_depend_on_datestyle_or_timezone(dsn, tmp_path) -> None:
+    """T-14 AC14: the fingerprint of an unchanged row is the same under any DateStyle and TimeZone, so apply never sees a false `stale` (review F2)."""
+    con = await _at_0011(dsn, tmp_path)
+    try:
+        await apply_pg_migrations(con)
+        sql = ("SELECT array_agg(consolidation.fingerprint(frontmatter, body, vault_path,"
+               " created_at) ORDER BY id) FROM public.decisions")
+        await con.execute("SET datestyle = 'ISO, MDY'; SET timezone = 'UTC'")
+        base = await con.fetchval(sql)
+        for style, zone in (("SQL, DMY", "UTC"), ("German", "America/Sao_Paulo"),
+                            ("Postgres, MDY", "Asia/Tokyo")):
+            await con.execute(f"SET datestyle = '{style}'; SET timezone = '{zone}'")
+            assert await con.fetchval(sql) == base, (style, zone)
+    finally:
+        await con.close()
