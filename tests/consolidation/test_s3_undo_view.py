@@ -61,7 +61,7 @@ async def test_t21_ac21_undo_gives_back_the_view_before_apply(db) -> None:
     assert h.run_cli("undo", "--act", str(other), "--by", "Ana") == (2, "refused: not_applied\n")
 
 
-async def test_t22_ac22_origin_unchanged_and_sources_keep_their_fingerprints(db) -> None:
+async def test_t22_ac22_origin_unchanged_and_sources_keep_their_fingerprints(db, capsys) -> None:
     """T-22 AC22: after propose, approve, apply and undo on two partitions THEN the dump sha256 equals the one before the first propose, and 100% of applied sources match act_source."""
     dsn, _, con, _ = db
     before = await h.dump_hash(con)
@@ -81,7 +81,8 @@ async def test_t22_ac22_origin_unchanged_and_sources_keep_their_fingerprints(db)
         " WHERE consolidation.fingerprint(d.frontmatter, d.body, d.vault_path, d.created_at)"
         f" = s.fingerprint AND {applied}")
     assert total > 0 and same == total
-    print(f"T-22: dump sha256 {before} unchanged; {same}/{total} applied sources match")
+    with capsys.disabled():  # into the CI log (criterion 26)
+        print(f"\nT-22: dump sha256 {before} unchanged; {same}/{total} applied sources match")
 
 
 async def test_t23_ac23_view_reads_the_text_live_and_unites_the_metadata(db) -> None:
@@ -215,7 +216,7 @@ def empty_dsn():
         yield dsn
 
 
-async def test_t25_ac25_ten_thousand_decisions_in_one_partition(empty_dsn) -> None:
+async def test_t25_ac25_ten_thousand_decisions_in_one_partition(empty_dsn, capsys) -> None:
     """T-25 AC25: WHEN 10,000 synthetic decisions (seed fase2-load1) are in one partition THEN propose <= 10 s, unchanged propose <= 2 s, view <= 5 s."""
     from axon.store.pg_migrations import apply_pg_migrations
 
@@ -253,8 +254,9 @@ async def test_t25_ac25_ten_thousand_decisions_in_one_partition(empty_dsn) -> No
         acts = await con.fetchval("SELECT count(*) FROM consolidation.act")
     finally:
         await con.close()
-    print(f"T-25 seed {LOAD_SEED}: 10,000 decisions, {acts} acts;"
-          f" propose {t_new:.2f} s, unchanged propose {t_same:.2f} s, view {t_view:.2f} s")
+    with capsys.disabled():  # into the CI log (criteria 25, 26)
+        print(f"\nT-25 seed {LOAD_SEED}: 10,000 decisions, {acts} acts;"
+              f" propose {t_new:.2f} s, unchanged propose {t_same:.2f} s, view {t_view:.2f} s")
     assert not first.unchanged and again.unchanged and acts > 0
     assert len(items) == 10_000
     assert t_new <= 10 and t_same <= 2 and t_view <= 5
