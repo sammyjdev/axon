@@ -202,6 +202,7 @@ class LessonRepository(Protocol):
         kind: str | None = None,
         triggers: list[str] | None = None,
         limit: int = 5,
+        abstention: bool = False,
     ) -> list[LessonRecord]: ...
 
     async def catalog(self) -> list[LessonHandle]: ...

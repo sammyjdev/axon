@@ -94,3 +94,41 @@ DELETE FROM schema_version WHERE version = '0009_digest_natural_keys';
 The last statement is what lets a later AXON come back: its next start applies `0009`
 again, digests the rows the older code wrote, and ends in the same schema. Migrations
 after `0009` stay applied and recorded; older code ignores what they added.
+
+## Migration 0012: consolidation
+
+`0012_consolidation` only creates. It adds the schema `consolidation` (the acts of
+`axon consolidate`: `act`, `act_source`, `act_event`, `merged_item` and
+`partition_watermark`, plus the functions `fingerprint`, `guard_decisions` and
+`refuse_change`) and two guard triggers on `public.decisions`. No existing row changes.
+
+- The tables of `consolidation` are append-only: Postgres refuses UPDATE, DELETE and
+  TRUNCATE on them with SQLSTATE 42501, for every role.
+- Inside a consolidation transaction (`SET LOCAL axon.consolidating = 'on'`) Postgres
+  refuses any write to `public.decisions` with SQLSTATE 42501. Outside one, nothing
+  changes.
+- A merged item keeps only ids and the partition. Its text is read live from
+  `public.decisions`, so forgetting a decision also forgets it there.
+
+## Code downgrade after 0012
+
+Once `0012` is applied, code from c12b086 to b0e712a refuses to open the database
+(`refuse_newer_schema`). To go back to it, change the database first.
+
+1. Stop every writer first: the MCP servers, `axon serve-http`, and every hook and
+   command that could save.
+2. Make a backup of the database.
+3. Run these statements in one transaction, for example with `psql -1 -f`:
+
+```sql
+DROP TRIGGER IF EXISTS consolidation_guard_row ON public.decisions;
+DROP TRIGGER IF EXISTS consolidation_guard_truncate ON public.decisions;
+DELETE FROM schema_version WHERE version = '0012_consolidation';
+```
+
+4. Start the older code.
+
+The schema `consolidation` and its rows stay: the acts and their undo history are not
+deleted, and older code does not read them. A later AXON applies `0012` again on its
+next start; every statement of it can run again, it keeps every `consolidation` row and
+it creates the guard triggers again.

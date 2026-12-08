@@ -540,6 +540,10 @@ app.add_typer(pending_app, name="pending")
 app.add_typer(profile_app, name="profile")
 app.add_typer(session_app, name="session")
 
+from axon.consolidation.cli import consolidate_app  # noqa: E402
+
+app.add_typer(consolidate_app, name="consolidate")
+
 app.command("doctor")(doctor)
 app.command("bootstrap")(pb_bootstrap)
 app.command("setup")(setup)

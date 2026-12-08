@@ -59,9 +59,12 @@ class RoutedLessons:
         kind: str | None = None,
         triggers: list[str] | None = None,
         limit: int = 5,
+        abstention: bool = False,
     ) -> list[LessonRecord]:
         target = await self._target()
-        return await target.search(query, kind=kind, triggers=triggers, limit=limit)
+        return await target.search(
+            query, kind=kind, triggers=triggers, limit=limit, abstention=abstention
+        )
 
     async def catalog(self) -> list[LessonHandle]:
         return await (await self._target()).catalog()

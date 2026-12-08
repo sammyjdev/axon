@@ -598,3 +598,17 @@ def recall_validity_labels() -> bool:
     """
     recall = _load_toml_payload().get("recall")
     return isinstance(recall, dict) and recall.get("validity_labels") is True
+
+
+def recall_abstention() -> bool:
+    """``[recall] abstention`` of axon.toml (I-04). Off unless it is literally ``true``;
+    a malformed file is off too.
+
+    With it on, ``axon_search_lessons`` answers "no lessons ... (abstained: <reason>)"
+    when the rule ``abstain-v1`` finds that nothing it found fits, and credits nothing.
+    """
+    try:
+        recall = _load_toml_payload().get("recall")
+    except (OSError, ValueError):  # tomllib.TOMLDecodeError is a ValueError
+        return False
+    return isinstance(recall, dict) and recall.get("abstention") is True

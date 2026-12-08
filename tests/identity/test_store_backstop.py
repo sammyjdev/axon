@@ -202,4 +202,6 @@ def test_every_sql_write_is_guarded():
     expected = {f"{cls.__name__}.{name}" for cls, name in _METHODS}
     # #187 moved the keyed upsert into a helper that holds SQL of its own
     expected |= {"PostgresSessionRepository._upsert_session_memory"}
+    # I-03 (chain 20261216-axon-fase2): consolidation writes only its own schema, guarded too
+    expected |= {"_event", "_propose", "_apply"}
     assert set(found) - _ALLOWLIST == expected

@@ -34,6 +34,8 @@ def test_db_drivers_only_in_store():
         path.relative_to(_PACKAGE).as_posix(): sorted(found)
         for path in sorted(_PACKAGE.rglob("*.py"))
         if not path.is_relative_to(_PACKAGE / "store")
+        # I-03 (chain 20261216-axon-fase2, plan criterion 6): consolidation talks to Postgres.
+        and not path.is_relative_to(_PACKAGE / "consolidation")
         and (found := _drivers(path.read_text(encoding="utf-8")))
     }
 
