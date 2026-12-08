@@ -164,8 +164,9 @@ async def _check_seed(dsn: str) -> None:
                 f"SELECT COALESCE(identity_partition, 'legacy'), count(*)"  # noqa: S608
                 f" FROM public.{table} GROUP BY 1"))
             assert counts, table
-            # one row per marker; activity_events has two per marker
-            per = 2 if table == "activity_events" else 1
+            # one row per marker; two events (a message and a tool call) and two links
+            # (a note and a commit) per marker
+            per = 2 if table in ("activity_events", "activity_evidence_links") else 1
             assert counts == {g: n * per for g, n in GROUPS.items()}, (table, counts)
     finally:
         await con.close()
@@ -432,7 +433,6 @@ def _cli_reads(partition: str, out: Outputs, tmp_vault: Path, monkeypatch) -> No
     for name, args in {
         "cli.activity show": lambda t: ["activity", "show", "--session", t],
         "cli.activity export": lambda t: ["activity", "export", "--session", t],
-        "cli.why": lambda t: ["why", f"c{t}"],
     }.items():
         texts = []
         for group in GROUPS:

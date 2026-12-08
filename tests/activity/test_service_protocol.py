@@ -47,10 +47,13 @@ async def test_size_bytes_semantics(backend: str):
     async with open_store("default") as store:
         report = await ActivityService(store.activity).health()
 
+    # Fase 3: the bytes of this process's partition only, not the table's
     expected = await value(
-        os.environ["AXON_PG_URL"], "SELECT pg_total_relation_size('activity_events')"
+        os.environ["AXON_PG_URL"],
+        "SELECT COALESCE(sum(pg_column_size(e.*)), 0) FROM activity_events e"
+        " WHERE identity_partition = 'personal'",
     )
-    assert (report.size_bytes, report.size_source) == (expected, "pg_total_relation_size")
+    assert (report.size_bytes, report.size_source) == (expected, "pg_column_size")
     # the name the CLI and the HTTP API print is unchanged
     assert report.stored_bytes == expected
 

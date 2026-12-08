@@ -49,6 +49,9 @@ LEAK_VIA_REPOSITORY = {
     # writes Markdown under the vault root read once at import; its reads are
     # `decision.all_projects` and `decision.get_adrs`
     "cli.adr sync": "decision.all_projects, decision.get_adrs",
+    # needs a real git commit; its reads are these three
+    "cli.why": "activity.find_commit_origins, activity.last_user_prompts,"
+               " decision.find_decisions_by_git_hash",
 }
 
 WRITE = {

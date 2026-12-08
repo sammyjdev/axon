@@ -84,6 +84,24 @@ async def _all_rows(pg_dsn: str) -> list[dict]:
     return await _query(pg_dsn, "SELECT * FROM session_memory ORDER BY id")
 
 
+async def _adopt(pg_dsn: str, *projects: str) -> None:
+    """The legacy memories of `projects` adopted into `personal`, as the guard of 0013
+    allows it: the adoption row first, in the same transaction."""
+    con = await asyncpg.connect(pg_dsn)
+    try:
+        async with con.transaction():
+            await con.execute(
+                "INSERT INTO provenance.adoption"
+                " (adoption_id, identity_partition, scope, counts, os_user, terminal)"
+                " VALUES ('test', 'personal', 'test', '{}'::jsonb, 'test', 'test')")
+            await con.execute(
+                "UPDATE session_memory SET identity_partition = 'personal'"
+                " WHERE identity_partition IS NULL AND project = ANY($1::text[])",
+                list(projects))
+    finally:
+        await con.close()
+
+
 def _minutes(n: int) -> datetime:
     return T0 + timedelta(minutes=n)
 
@@ -113,6 +131,8 @@ async def test_report_changes_nothing(pg_dsn, tmp_path, monkeypatch) -> None:
             )
     finally:
         await repo.close()
+    # Fase 3: rows from before 0013 are read only once a person adopts their project
+    await _adopt(pg_dsn, "p", "q", "r")
     before = await _all_rows(pg_dsn)
 
     monkeypatch.setenv("AXON_PG_URL", pg_dsn)
