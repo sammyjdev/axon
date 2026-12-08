@@ -182,3 +182,19 @@ def test_supersession_suite_passes_with_the_flag_on(tmp_path: Path, _shared_pg: 
         check=False,
     )
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
+
+
+def test_known_choice_one_origin_per_agent_puts_two_agents_in_conflict() -> None:
+    """F3 (review of PR #255): the origin is ``axon:<agent>``. The same fact from two agents is
+    never superseded, even months apart; both are in conflict (fail-closed)."""
+    from axon.recall.validity_labels import decision_labels
+
+    old = _d(id="dec-0001", agent="claude-code", summary="cache TTL 60 s",
+             timestamp=datetime(2026, 6, 1, tzinfo=UTC))
+    new = _d(id="dec-0002", agent="codex", summary="cache TTL 300 s",
+             timestamp=datetime(2026, 11, 1, tzinfo=UTC))
+    labels = decision_labels([old, new], "axon", datetime(2026, 12, 7, tzinfo=UTC))
+    assert labels == {
+        "dec-0001": "[in conflict with dec-0002]",
+        "dec-0002": "[in conflict with dec-0001]",
+    }

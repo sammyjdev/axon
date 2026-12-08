@@ -76,3 +76,22 @@ def test_only_the_closed_unit_list_is_masked() -> None:
 
 def test_same_number_in_different_facts_is_not_same_fact() -> None:
     assert not same("keep logs for 30 days", "keep backups for 30 days")
+
+
+# --- Known limits, fixed as they are (review of PR #255; the rules do not change in this chain,
+# criterion 16). Changing them needs Sammy's decision and a new M3 with these classes.
+
+
+def test_known_limit_a_number_that_names_an_entity_is_masked_as_a_value() -> None:
+    # F1: a number that identifies the entity, not its value, still becomes <v>, so two different
+    # entities read as one fact and the older one can be labelled superseded.
+    assert same("PR #254 waits for Sammy's merge", "PR #255 waits for Sammy's merge")
+    assert same("Fase 0 vem antes da I-01", "Fase 1 vem antes da I-01")
+    assert same("Postgres listens on port 5432", "Postgres listens on port 55432")
+
+
+def test_known_limit_an_inserted_negation_is_not_the_same_fact() -> None:
+    # F2: the closed word list catches a swapped word ("not" / "never"), not an inserted one; the
+    # pair gets no label (fail-closed: no false "superseded", but no signal either).
+    assert not same("Squash is used on master", "Squash is not used on master")
+    assert same("Squash is not used on master", "Squash is never used on master")
