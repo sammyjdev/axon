@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import warnings
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -476,6 +477,7 @@ def test_a_read_returns_only_its_own_partition(dsn, monkeypatch, tmp_path):
     monkeypatch.chdir(repo_root)
     failures: list[str] = []
     reached: set[str] = set()
+    checked: dict[str, int] = {}
     for partition in PARTITIONS:
         _as(monkeypatch, partition)
         out = Outputs()
@@ -488,6 +490,7 @@ def test_a_read_returns_only_its_own_partition(dsn, monkeypatch, tmp_path):
         reached |= {re.sub(r"\(.*\)$", "", name)
                     for name in (*out.full, *out.topk, *out.aggregates)}
         own = tags(partition)
+        checked[partition] = len(out.full) + len(out.topk) + len(out.aggregates)
         for name, value in {**out.full, **out.topk}.items():
             seen = found(value)
             # every item read here has a declared origin: none carries the mark (crit 29)
@@ -509,6 +512,11 @@ def test_a_read_returns_only_its_own_partition(dsn, monkeypatch, tmp_path):
     assert failures == []
     # every surface of the read table was called (crit 23)
     assert S.READ - reached - set(S.LEAK_VIA_REPOSITORY) == set()
+    per = ", ".join(f"{p} {n}" for p, n in checked.items())
+    warnings.warn(
+        f"V2advResult crit22 leak: 0 markers of another partition, 0 legacy, 0 other in"
+        f" {sum(checked.values())} read outputs ({per}); own markers present on each;"
+        f" {len(reached)} surfaces reached", UserWarning, stacklevel=1)
 
 
 # -- crit 20: no partition, no item ----------------------------------------------------
