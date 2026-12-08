@@ -22,6 +22,7 @@ pytestmark = pytest.mark.pg
 import asyncpg
 
 from axon.store.pg_migrations import apply_pg_migrations
+from tests._store_helpers import STAMP_SQL, stamp_row
 from scripts.rekey_sessions import (
     apply_rekey_session_memory,
     apply_rekey_sessions,
@@ -48,28 +49,32 @@ async def _seed_data() -> None:
     try:
         await apply_pg_migrations(con)
         await con.execute("TRUNCATE sessions, session_memory, session_note CASCADE")
+        await stamp_row(con, "sessions")  # registers the session of the rows below
         await con.execute(
-            """
-            INSERT INTO sessions (id, agent, repo, started_at, context_payload) VALUES
-            ('sess-1', 'codex', '/Users/samdev/dev/axon', '2026-09-13T00:00:00Z', '{}'),
-            ('sess-2', 'luna-2', '/Users/samdev/dev/other-project', '2026-09-13T01:00:00Z', '{}'),
-            ('sess-3', 'manual', 'clean-repo', '2026-09-13T02:00:00Z', '{"notes": 1}'),
-            ('sess-4', 'claude-code', 'another-clean', '2026-09-13T03:00:00Z', '{"ok": true}')
+            f"""
+            INSERT INTO sessions (id, agent, repo, started_at, context_payload,
+                {STAMP_SQL}) VALUES
+            ('sess-1', 'codex', '/Users/samdev/dev/axon', '2026-09-13T00:00:00Z', '{{}}', 'personal', 'test-agent', 'tests-personal', NULL, NULL),
+            ('sess-2', 'luna-2', '/Users/samdev/dev/other-project', '2026-09-13T01:00:00Z', '{{}}', 'personal', 'test-agent', 'tests-personal', NULL, NULL),
+            ('sess-3', 'manual', 'clean-repo', '2026-09-13T02:00:00Z', '{{"notes": 1}}', 'personal', 'test-agent', 'tests-personal', NULL, NULL),
+            ('sess-4', 'claude-code', 'another-clean', '2026-09-13T03:00:00Z', '{{"ok": true}}', 'personal', 'test-agent', 'tests-personal', NULL, NULL)
             """
         )
         await con.execute(
-            """
+            f"""
             INSERT INTO session_memory
-                (id, project, summary, raw_turns, created_at, summary_digest) VALUES
-            (10, '/Users/samdev/dev/axon', 'prior session memory', 5, '2026-09-13T00:00:00Z', 'a'),
-            (11, 'clean-proj', 'clean session memory', 3, '2026-09-13T01:00:00Z', 'b')
+                (id, project, summary, raw_turns, created_at, summary_digest,
+                {STAMP_SQL}) VALUES
+            (10, '/Users/samdev/dev/axon', 'prior session memory', 5, '2026-09-13T00:00:00Z', 'a', 'personal', 'test-agent', 'tests-personal', NULL, NULL),
+            (11, 'clean-proj', 'clean session memory', 3, '2026-09-13T01:00:00Z', 'b', 'personal', 'test-agent', 'tests-personal', NULL, NULL)
             """
         )
         await con.execute(
-            """
-            INSERT INTO session_note (id, project, body, created_at, body_digest) VALUES
-            (20, '/Users/samdev/dev/axon', '[scope] marked done', '2026-09-13T00:00:00Z', 'a'),
-            (21, 'clean-note-proj', '[file_edit] touched a file', '2026-09-13T01:00:00Z', 'b')
+            f"""
+            INSERT INTO session_note (id, project, body, created_at, body_digest,
+                {STAMP_SQL}) VALUES
+            (20, '/Users/samdev/dev/axon', '[scope] marked done', '2026-09-13T00:00:00Z', 'a', 'personal', 'test-agent', 'tests-personal', NULL, NULL),
+            (21, 'clean-note-proj', '[file_edit] touched a file', '2026-09-13T01:00:00Z', 'b', 'personal', 'test-agent', 'tests-personal', NULL, NULL)
             """
         )
     finally:
@@ -247,6 +252,7 @@ async def test_no_matching_rows_reports_cleanly(
     try:
         await apply_pg_migrations(con)
         await con.execute("TRUNCATE sessions, session_memory, session_note CASCADE")
+        await stamp_row(con, "sessions")  # registers the session of the rows below
     finally:
         await con.close()
 

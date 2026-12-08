@@ -101,3 +101,36 @@ def count_opens(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
 
         monkeypatch.setattr(axon.store, "open_store", opened)
     return counts
+
+
+#: The five columns of migration 0013 (Fase 3), for a test that writes rows by SQL.
+STAMP_COLUMNS = (
+    "identity_partition", "origin_agent", "origin_session", "origin_commit", "source_session"
+)
+STAMP_SQL = ", ".join(STAMP_COLUMNS)
+#: The session of every row a test writes by SQL, per partition.
+TEST_SESSION = "tests-{partition}"
+
+
+async def stamp_row(con: Any, table: str = "decisions", partition: str = "personal") -> dict:
+    """The five columns for a row written by SQL to `table`, stamped as `test-agent` of
+    `partition` (the database guard of 0013 refuses a row without them); {} when the
+    table has no such columns yet (a database before 0013)."""
+    schema, _, name = table.rpartition(".")
+    has = await con.fetchval(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = $1"
+        " AND table_name = $2 AND column_name = 'identity_partition'",
+        schema or "public", name,
+    )
+    if not has:
+        return {}
+    if schema == "consolidation":
+        return {"identity_partition": partition}
+    session = TEST_SESSION.format(partition=partition)
+    await con.execute(
+        "INSERT INTO provenance.process_session"
+        " (id, origin_agent, identity_partition, process_kind, started_at)"
+        " VALUES ($1, 'test-agent', $2, 'test', now()) ON CONFLICT (id) DO NOTHING",
+        session, partition,
+    )
+    return dict(zip(STAMP_COLUMNS, (partition, "test-agent", session, None, None), strict=True))

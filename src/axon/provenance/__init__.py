@@ -19,15 +19,20 @@ before its SQL. A refusal is a `ScopeRefused` with a code; the CLI exits 2 on it
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from typing import ParamSpec, TypeVar
 
 import click
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 PARTITIONS = ("client", "employer", "personal")
 EMPLOYER = "employer"
@@ -48,6 +53,13 @@ PARTITION_MISMATCH = "partition_mismatch"
 ORIGIN_MISSING = "origin_missing"
 PARTITION_CONFLICT = "partition_conflict"
 LEGACY_READ_ONLY = "legacy_read_only"
+#: The database guard refused to change the origin of a row (a bug: the code never does).
+ORIGIN_CHANGED = "origin_changed"
+
+#: The codes the guard of 0013 puts in HINT with SQLSTATE 42501.
+GUARD_CODES = frozenset(
+    {PARTITION_MISSING, ORIGIN_MISSING, PARTITION_CONFLICT, ORIGIN_CHANGED, LEGACY_READ_ONLY}
+)
 
 
 class ScopeRefused(click.ClickException):
@@ -315,3 +327,48 @@ def report_hook_refusal(refusal: ScopeRefused, *, kind: str, where: str | None =
                              code=refusal.code)
     except Exception:  # noqa: BLE001, S110
         pass
+
+
+def guard_code(exc: BaseException) -> str | None:
+    """The code of a refusal by the database guard (SQLSTATE 42501 with a known HINT)."""
+    code = getattr(exc, "hint", None)
+    if getattr(exc, "sqlstate", None) == "42501" and code in GUARD_CODES:
+        return code
+    return None
+
+
+@contextlib.contextmanager
+def guarded() -> Iterator[None]:
+    """A refusal of the database guard, raised as the ScopeRefused of its code."""
+    try:
+        yield
+    except ScopeRefused:
+        raise
+    except Exception as exc:
+        code = guard_code(exc)
+        if code is None:
+            raise
+        raise ScopeRefused(code, "refused by the database guard") from exc
+
+
+def guard_refusals(fn: Callable[_P, Awaitable[_R]]) -> Callable[_P, Awaitable[_R]]:
+    """A repository write method whose guard refusals come out as ScopeRefused."""
+
+    @functools.wraps(fn)
+    async def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with guarded():
+            return await fn(*args, **kwargs)
+
+    return wrapper
+
+
+def check_existing(row, partition: str) -> None:
+    """After an insert that stored nothing on its natural key, the row already there
+    (`identity_partition`, `origin_agent`): a legacy row is `legacy_read_only`, a row of
+    another partition `partition_conflict`. Nothing is merged either way."""
+    if row is None:
+        return
+    if row["origin_agent"] is None:
+        raise ScopeRefused(LEGACY_READ_ONLY, "the key belongs to a legacy row")
+    if row["identity_partition"] != partition:
+        raise ScopeRefused(PARTITION_CONFLICT, "the key belongs to a row of another partition")

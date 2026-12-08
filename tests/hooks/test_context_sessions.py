@@ -22,6 +22,7 @@ from axon.core.decision import Decision
 from axon.hooks import file_bridge
 from axon.hooks.file_bridge import refresh_context_for_cwd, update_context_file
 from axon.store.lessons import LessonHandle
+from tests._store_helpers import STAMP_SQL, stamp_row
 
 T0 = datetime(2026, 10, 1, 9, 0, tzinfo=UTC)
 
@@ -88,9 +89,11 @@ async def _event(repo, sid, n, kind, content, at):
 async def _commit_link(repo, sid, sha):
     pool = await repo._ensure_pool()
     async with pool.acquire() as con:
+        stamp = await stamp_row(con, "activity_evidence_links")
         await con.execute(
-            "INSERT INTO activity_evidence_links (target_type, target_id, session_id, relation)"
-            " VALUES ('commit', $1, $2, 'record-supported')", sha, sid)
+            "INSERT INTO activity_evidence_links (target_type, target_id, session_id, relation,"
+            f" {STAMP_SQL}) VALUES ('commit', $1, $2, 'record-supported', $3, $4, $5, $6, $7)",
+            sha, sid, *stamp.values())
 
 
 def _say(text, role="user", injected=False):
@@ -228,10 +231,12 @@ async def test_refresh_from_a_subdirectory_writes_the_repo_root_file(activity, g
 async def test_regenerating_with_50_sessions_of_200_events_is_fast(activity, git_repo):
     pool = await activity._ensure_pool()
     async with pool.acquire() as con:
+        stamp = tuple((await stamp_row(con, "activity_sessions")).values())
         await con.executemany(
             "INSERT INTO activity_sessions (session_id, harness, source_id, project, workspace,"
-            " status, coverage) VALUES ($1, 'claude-code', $1, 'axon', $2, 'ended', 'full')",
-            [(f"s{i}", str(git_repo)) for i in range(50)],
+            f" status, coverage, {STAMP_SQL}) VALUES ($1, 'claude-code', $1, 'axon', $2,"
+            " 'ended', 'full', $3, $4, $5, $6, $7)",
+            [(f"s{i}", str(git_repo), *stamp) for i in range(50)],
         )
         rows = []
         for i in range(50):
@@ -241,9 +246,10 @@ async def test_regenerating_with_50_sessions_of_200_events_is_fast(activity, git
                 rows.append((f"s{i}-{j}", f"s{i}", T0 + timedelta(hours=i, seconds=j), kind, content))
         await con.executemany(
             "INSERT INTO activity_events (event_id, harness, source_id, session_id, occurred_at,"
-            " ingested_at, kind, content, coverage, redactions)"
-            " VALUES ($1, 'claude-code', $1, $2, $3, $3, $4, $5, 'full', '[]')",
-            rows,
+            f" ingested_at, kind, content, coverage, redactions, {STAMP_SQL})"
+            " VALUES ($1, 'claude-code', $1, $2, $3, $3, $4, $5, 'full', '[]',"
+            " $6, $7, $8, $9, $10)",
+            [(*row, *stamp) for row in rows],
         )
 
     start = time.perf_counter()

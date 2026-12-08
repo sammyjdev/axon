@@ -19,7 +19,13 @@ import asyncpg
 from pydantic import BaseModel, Field
 
 from axon.identity import require_identity
-from axon.provenance import check_project, register_session, require_scope, stamp
+from axon.provenance import (
+    check_project,
+    guard_refusals,
+    register_session,
+    require_scope,
+    stamp,
+)
 from axon.store.pg_migrations import migrate_database
 
 if TYPE_CHECKING:
@@ -56,6 +62,7 @@ class FailureStore:
             await self._open_first()
         return await asyncpg.connect(self._dsn)
 
+    @guard_refusals
     async def save_failure(self, failure: FailureRecord) -> int:
         scope = require_scope()
         require_identity(record=False)

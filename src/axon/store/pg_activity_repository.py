@@ -17,7 +17,14 @@ from axon.activity.models import (
     SourceCursor,
 )
 from axon.identity import require_identity
-from axon.provenance import check_project, register_session, require_scope, stamp
+from axon.provenance import (
+    check_existing,
+    check_project,
+    guard_refusals,
+    register_session,
+    require_scope,
+    stamp,
+)
 from axon.store.pg_migrations import PG_MIGRATIONS_DIR, apply_pg_migrations
 from axon.store.protocols import ActivitySize
 
@@ -55,6 +62,20 @@ def _event_row(event: ActivityEvent, stamped: tuple) -> tuple:
     )
 
 
+async def _check_events(
+    con: asyncpg.Connection, harness: str, source_ids: list[str], partition: str
+) -> None:
+    """An event insert that stored nothing on its key `(harness, source_id)` because the
+    event there is of another partition, or a legacy one, is refused; nothing merges."""
+    found = await con.fetchrow(
+        "SELECT identity_partition, origin_agent FROM activity_events"
+        " WHERE harness = $1 AND source_id = ANY($2::text[])"
+        " AND (origin_agent IS NULL OR identity_partition IS DISTINCT FROM $3) LIMIT 1",
+        harness, source_ids, partition,
+    )
+    check_existing(found, partition)
+
+
 class PostgresActivityRepository:
     def __init__(self, dsn: str) -> None:
         self._dsn = dsn
@@ -87,6 +108,7 @@ class PostgresActivityRepository:
             await self._pool.close()
             self._pool = None
 
+    @guard_refusals
     async def upsert_session(self, session: ActivitySession) -> None:
         scope = require_scope()
         require_identity(record=False)
@@ -102,6 +124,7 @@ class PostgresActivityRepository:
                     identity_partition, origin_agent, origin_session, origin_commit, source_session
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 ON CONFLICT (harness, source_id) DO UPDATE SET
+                    identity_partition=EXCLUDED.identity_partition,
                     status=EXCLUDED.status,
                     coverage=EXCLUDED.coverage,
                     updated_at=now()
@@ -117,6 +140,7 @@ class PostgresActivityRepository:
                 *stamp(scope, source_session=session.session_id),
             )
 
+    @guard_refusals
     async def upsert_event(self, event: ActivityEvent) -> None:
         scope = require_scope()
         require_identity(record=False)
@@ -127,6 +151,7 @@ class PostgresActivityRepository:
                 _EVENT_INSERT + " ON CONFLICT (harness, source_id) DO NOTHING",
                 *_event_row(event, stamp(scope, source_session=event.session_id)),
             )
+            await _check_events(con, event.harness, [event.source_id], scope.partition)
 
     async def get_cursor(self, *, harness: str, source_id: str) -> SourceCursor | None:
         pool = await self._ensure_pool()
@@ -146,6 +171,7 @@ class PostgresActivityRepository:
             fingerprint=row["fingerprint"],
         )
 
+    @guard_refusals
     async def replay_spooled_event(
         self, event: ActivityEvent, cursor: SourceCursor, *, byte_offset: int
     ) -> None:
@@ -159,6 +185,7 @@ class PostgresActivityRepository:
                     _EVENT_INSERT + " ON CONFLICT (harness, source_id) DO NOTHING",
                     *_event_row(event, stamp(scope, source_session=event.session_id)),
                 )
+                await _check_events(con, event.harness, [event.source_id], scope.partition)
                 await con.execute(
                     """
                     INSERT INTO activity_cursors (harness, source_id, fingerprint, byte_offset)
@@ -174,6 +201,7 @@ class PostgresActivityRepository:
                     byte_offset,
                 )
 
+    @guard_refusals
     async def record_evidence_link(
         self,
         *,
@@ -280,6 +308,7 @@ class PostgresActivityRepository:
             
         return sessions, next_cursor
 
+    @guard_refusals
     async def ingest_batch(
         self,
         sessions: list[ActivitySession],
@@ -306,6 +335,7 @@ class PostgresActivityRepository:
     identity_partition, origin_agent, origin_session, origin_commit, source_session
                     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                     ON CONFLICT (session_id) DO UPDATE SET
+                        identity_partition=EXCLUDED.identity_partition,
                         coverage=EXCLUDED.coverage,
                         updated_at=now()
                     """,
@@ -329,6 +359,11 @@ class PostgresActivityRepository:
                     _EVENT_INSERT + " ON CONFLICT DO NOTHING",
                     [_event_row(e, stamp(scope, source_session=e.session_id)) for e in events],
                 )
+                for harness in {e.harness for e in events}:
+                    await _check_events(
+                        con, harness, [e.source_id for e in events if e.harness == harness],
+                        scope.partition,
+                    )
                 await con.execute(
                     """
                     INSERT INTO activity_cursors (harness, source_id, fingerprint, byte_offset)
@@ -449,6 +484,7 @@ class PostgresActivityRepository:
             size = await con.fetchval("SELECT pg_total_relation_size('activity_events')")
         return ActivitySize(int(size), "pg_total_relation_size")
 
+    @guard_refusals
     async def add_commit_link(
         self, *, commit: str, session_id: str, event_id: str | None
     ) -> bool:

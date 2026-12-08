@@ -31,7 +31,13 @@ import asyncpg
 
 from axon.identity import require_identity
 from axon.models.lesson import LessonRecord
-from axon.provenance import register_session, require_scope, stamp
+from axon.provenance import (
+    check_existing,
+    guard_refusals,
+    register_session,
+    require_scope,
+    stamp,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +172,7 @@ class LessonStore:
         finally:
             await con.close()
 
+    @guard_refusals
     async def insert(self, lesson: LessonRecord) -> UUID:
         """Store ``lesson`` and return its id, stamped with the process's partition and
         declared origin."""
@@ -219,6 +226,7 @@ class LessonStore:
             await con.close()
         return self._row_to_lesson(row) if row is not None else None
 
+    @guard_refusals
     async def update(self, lesson: LessonRecord) -> None:
         """Overwrite the content of the row at ``lesson.id``.
 
@@ -226,16 +234,24 @@ class LessonStore:
         corrects an existing entry, it does not mint a new one. Nor are the partition
         and the origin: the row keeps the ones it was first stored with.
         """
-        require_scope()
+        scope = require_scope()
         require_identity(record=False)
         con = await self._connect()
         try:
-            await con.execute(
-                "UPDATE lessons SET kind = $2, triggers = $3, mistake = $4, tell = $5,"
-                " fix = $6, source = $7 WHERE id = $1",
-                lesson.id, lesson.kind, lesson.triggers, lesson.mistake, lesson.tell,
-                lesson.fix, lesson.source,
-            )
+            async with con.transaction():
+                # a lesson of another partition, or a legacy one, stays as it is
+                found = await con.fetchrow(
+                    "SELECT identity_partition, origin_agent FROM lessons"
+                    " WHERE id = $1 FOR UPDATE",
+                    lesson.id,
+                )
+                check_existing(found, scope.partition)
+                await con.execute(
+                    "UPDATE lessons SET kind = $2, triggers = $3, mistake = $4, tell = $5,"
+                    " fix = $6, source = $7 WHERE id = $1",
+                    lesson.id, lesson.kind, lesson.triggers, lesson.mistake, lesson.tell,
+                    lesson.fix, lesson.source,
+                )
         finally:
             await con.close()
 

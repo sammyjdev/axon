@@ -18,7 +18,14 @@ import asyncpg
 
 from axon.core.decision import Decision
 from axon.identity import require_identity
-from axon.provenance import check_project, register_session, require_scope, stamp
+from axon.provenance import (
+    check_existing,
+    check_project,
+    guard_refusals,
+    register_session,
+    require_scope,
+    stamp,
+)
 from axon.store.pg_migrations import apply_pg_migrations
 from axon.store.session_store import ADR
 
@@ -83,6 +90,7 @@ class PostgresDecisionRepository:
         async with pool.acquire() as con:
             await apply_pg_migrations(con)
 
+    @guard_refusals
     async def save_decision(self, decision: Decision) -> None:
         scope = require_scope()
         require_identity(record=False)
@@ -90,7 +98,9 @@ class PostgresDecisionRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con, con.transaction():
             await register_session(con, scope)
-            # an update keeps the row's first origin: the origin columns are never SET
+            # an update keeps the row's first origin: the origin columns are never SET. The
+            # partition is, so a decision id of another partition is refused by the guard
+            # of 0013 (`partition_conflict`), and a legacy one too (`legacy_read_only`).
             await con.execute(
                 """
                 INSERT INTO decisions
@@ -98,6 +108,7 @@ class PostgresDecisionRepository:
                     identity_partition, origin_agent, origin_session, origin_commit, source_session)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 ON CONFLICT (id) DO UPDATE SET
+                    identity_partition=excluded.identity_partition,
                     frontmatter=excluded.frontmatter, body=excluded.body,
                     vault_path=excluded.vault_path, created_at=excluded.created_at
                 """,
@@ -242,6 +253,7 @@ class PostgresDecisionRepository:
         async with pool.acquire() as con:
             return await _next_id(con)
 
+    @guard_refusals
     async def add_decision(self, decision: Decision) -> Decision:
         """Insert a new decision and return it under the id it was stored with.
 
@@ -269,6 +281,7 @@ class PostgresDecisionRepository:
             )
         return decision
 
+    @guard_refusals
     async def save_adr_inner(self, adr: ADR) -> int:
         scope = require_scope()
         require_identity(record=False)
@@ -287,11 +300,14 @@ class PostgresDecisionRepository:
                 adr.created_at, adr.provenance, *stamp(scope),
             )
             if new_id is None:
-                # Row already existed - fetch its id.
-                new_id = await con.fetchval(
-                    "SELECT id FROM adr WHERE project=$1 AND title=$2 AND created_at=$3",
+                # Row already existed - fetch its id, if it is of this partition.
+                found = await con.fetchrow(
+                    "SELECT id, identity_partition, origin_agent FROM adr"
+                    " WHERE project=$1 AND title=$2 AND created_at=$3",
                     adr.project, adr.title, adr.created_at,
                 )
+                check_existing(found, scope.partition)
+                new_id = found["id"] if found else None
             return new_id
 
     async def save_adr(self, adr: ADR) -> int:
