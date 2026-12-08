@@ -10,15 +10,17 @@ import logging
 import os
 import subprocess
 from collections.abc import Sequence
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from axon.activity.models import RecentSession
+from axon.config.runtime import recall_validity_labels
 from axon.context.brief_budget import BRIEF_BUDGET, pack_items
 from axon.context.fence import escape_untrusted, fence
 from axon.core.decision import Decision
 from axon.core.repo_identity import repo_identity
+from axon.recall.validity_labels import decision_labels
 from axon.store.lessons import LessonHandle
 from axon.store.protocols import ActivityRepository
 from axon.store.session_store import SessionStore
@@ -46,8 +48,10 @@ def _session_pointer(session: RecentSession) -> str:
     )
 
 
-def _decision_line(decision: Decision) -> str:
+def _decision_line(decision: Decision, label: str | None = None) -> str:
     summary = " ".join(decision.summary.split())
+    if label:
+        summary = f"{label} {summary}"
     return f"- `{decision.id}` ({decision.status}) — {summary}"
 
 
@@ -78,8 +82,10 @@ def _header(
 def _brief_items(
     active: Sequence[Decision],
     lessons: Sequence[LessonHandle],
+    labels: dict[str, str] | None = None,
 ) -> list[str]:
-    items = [_decision_line(decision) for decision in active]
+    labels = labels or {}
+    items = [_decision_line(decision, labels.get(decision.id)) for decision in active]
     if lessons:
         # Handles only. The call is named because a list with no way to read one is inert.
         items.append("Triggers only. Call axon_search_lessons.")
@@ -94,11 +100,16 @@ def _render(
     sessions: Sequence[RecentSession] = (),
     *,
     draft_count: int = 0,
+    labels: dict[str, str] | None = None,
 ) -> str:
-    """Render the fenced brief. Only ``active`` decisions are admitted (CTX-01)."""
+    """Render the fenced brief. Only ``active`` decisions are admitted (CTX-01).
+
+    ``labels`` (I-01, flag ``[recall] validity_labels``) prefixes a decision's summary with its
+    validity label; no decision is dropped for it.
+    """
     active = [decision for decision in decisions if decision.status == "active"]
     fixed = escape_untrusted(_header(repo, active, draft_count, sessions))
-    items = [escape_untrusted(item) for item in _brief_items(active, lessons)]
+    items = [escape_untrusted(item) for item in _brief_items(active, lessons, labels)]
     room = BRIEF_BUDGET - len(fence(fixed).encode("utf-8"))
     packed = pack_items(items, room) if room > 0 else ""
     return fence(fixed + packed)
@@ -161,12 +172,19 @@ async def update_context_file(
     sessions = await _recent_sessions(repo, store, activity)
     bound = getattr(store, "bound_store", None)
     lessons = await (_lesson_catalog() if bound is None else _lesson_catalog(bound))
+    labels = None
+    if recall_validity_labels():
+        # The pool holds the repo's drafts too: a draft never supersedes, but it puts a listed
+        # active decision in conflict (I-01, criterion 4).
+        pool = [*injectable.active, *await store.find_decisions_by_repo(repo, limit=200)]
+        labels = decision_labels(pool, repo, datetime.now(UTC))
     content = _render(
         repo,
         injectable.active,
         lessons,
         sessions,
         draft_count=injectable.draft_count,
+        labels=labels,
     )
 
     axon_dir = root / ".axon"
