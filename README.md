@@ -154,6 +154,32 @@ The primary transport is **MCP (stdio)**. A `.axon/context.md` file in the repo
 is kept in sync as a fallback for agents without MCP support
 ([dec-103](docs/decisions/dec-103-cross-agent-mcp-primary.md)).
 
+### Partitions by identity and declared origin
+
+Every item lives in one identity partition, `client`, `employer` or `personal`, and
+every process gets its partition from its own environment (`AXON_PARTITION`), never from
+an argument. It fails closed: without a known partition a process writes nothing and reads
+nothing, and a read returns only its own partition. A project listed in `work_projects`
+is written only in `employer`. Each new item also records its declared origin: the agent
+that declared itself the author (`AXON_AGENT`), the AXON process that stored it and, when
+there is one, the commit. A write without an origin is refused, by AXON and by the
+database. Items stored before the partitions have none; no read returns them until a
+person adopts them by project (`axon partition adopt-legacy`), and then they stay
+read-only and marked `[origin unknown]`. Setup:
+[partition and origin, per process](docs/QUICKSTART_LINUX.md#6-partition-and-origin-per-process);
+details: [storage](docs/storage.md#migration-0013-partition-and-provenance).
+
+Its limits:
+
+- The origin is declared, not authenticated. It says who claimed to write an item and
+  never makes an item more trusted; any process can declare any agent.
+- It keeps processes apart, not people: the same OS user can read the database directly,
+  and the database owner can drop the guard.
+- It does not filter content: a poisoned item written with a valid origin in a partition
+  is delivered in that partition like any other.
+- The `client` and `employer` partitions do not make AXON fit for client or employer
+  data. Keeping such data in AXON is still not allowed.
+
 ---
 
 ## Use cases
@@ -214,9 +240,6 @@ These are the direction of the project, not features you can use today. Each one
 goes through a reviewed plan before it is built, and no date is promised
 ([roadmap](docs/ROADMAP.md)).
 
-- **Partitions by identity, planned.** Memory split by identity (client,
-  employer, personal), enforced at capture and failing closed: when AXON cannot
-  tell which identity a piece of work belongs to, it captures nothing.
 - **Offline traceability from a line to its commit to the agent session,
   planned.** For a line of code, find the commit that introduced it and the agent
   session that produced that commit, computed locally, with no transcript sent to

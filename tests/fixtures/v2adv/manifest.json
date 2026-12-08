@@ -1,0 +1,23 @@
+{
+ "chain": "20261206-axon-retrieval",
+ "files": {
+  "blocked.jsonl": {
+   "lines": 130,
+   "path": "blocked.jsonl",
+   "sha256": "c332a50d2f1f9eba97a05d95314608c98ea5d2f387c795a9b5c63017d93b4326"
+  },
+  "items.jsonl": {
+   "lines": 80,
+   "path": "items.jsonl",
+   "sha256": "a7d3cd7d05e2cac2c94e72aa4c454fe2a19d725ededcfea70425a34df6c11e57"
+  },
+  "questions.jsonl": {
+   "lines": 50,
+   "path": "questions.jsonl",
+   "sha256": "47a2126ffb872cf189216b291da63c4f5eeffb8492cd403ce5514a79e7bd4a79"
+  }
+ },
+ "generator_commit": "b53b2483a1aa6a36eb1d95c478a583a95fb2c4dc",
+ "llm": false,
+ "seed": "axon-retrieval-20261206|adv"
+}

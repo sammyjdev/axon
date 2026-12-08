@@ -69,6 +69,11 @@ axon health
 `axon health` should report `postgres: ok`. A commit whose subject starts with
 `decision:` now shows up in `axon status`.
 
+Every AXON process needs `AXON_PARTITION` and, to write, `AXON_AGENT`, each from one place
+per kind of process, never from a shell profile. Until the git hooks get one with
+`axon hooks install --apply --partition <client|employer|personal>`, they refuse every
+capture. See [Partition and origin, per process](QUICKSTART_LINUX.md#6-partition-and-origin-per-process).
+
 ## Next
 
 - Add more notes under `~/vault/knowledge`

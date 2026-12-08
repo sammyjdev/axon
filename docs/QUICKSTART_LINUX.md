@@ -66,8 +66,46 @@ axon init /path/to/your-repo
 axon health
 ```
 
-`axon health` should report `postgres: ok`. A commit whose subject starts with
-`decision:` now shows up in `axon status`.
+`axon health` should report `postgres: ok`. The hooks that `axon init` installs carry no
+partition and refuse every capture until you give them one (next step).
+
+## 6. Partition and origin, per process
+
+Every AXON process reads three variables once, from its own environment. No tool
+argument, CLI option or HTTP parameter sets or changes them.
+
+- `AXON_PARTITION`: `client`, `employer` or `personal`. Required: without it every write
+  refuses (`partition_missing`) and every read refuses too. Any other value refuses
+  (`partition_unknown`). A project listed in `work_projects` is written only from
+  `employer` (`partition_mismatch`).
+- `AXON_AGENT`: the agent that declares itself the author, matching
+  `^[a-z0-9][a-z0-9._-]{0,63}$`, not `unknown`. Required for a write (`origin_missing`).
+  It is declared, not authenticated: it says who wrote an item, never makes it more
+  trusted, and anyone with the same OS user can set any value.
+- `AXON_SESSION_ID`: optional, 1 to 200 characters, kept as `source_session`.
+
+Each kind of process gets `AXON_PARTITION` from one place only:
+
+| Process | Where `AXON_PARTITION` comes from |
+| --- | --- |
+| `axon serve` (MCP) | the `env` of its MCP registration in the agent host |
+| git hook | the block `axon hooks install --apply --partition <p>` writes in the hook; it applies to that hook's process only |
+| session hook (`axon session-hook`, `axon compact-hook`) | the `env` of the hook command in the agent host's configuration |
+| importer and CLI | the invocation, for example `AXON_PARTITION=personal AXON_AGENT=me axon status` |
+
+```bash
+axon hooks install --apply --partition personal --path /path/to/your-repo
+```
+
+Do not export `AXON_PARTITION` in a shell profile (`~/.bashrc`, `~/.profile`, `.env.local`).
+That is a machine default: every process would write in that partition without saying so,
+which is what this rule exists to prevent. The git hook block sets the variable even when
+empty, so a value the shell exported never reaches the hook. A partition keeps reads apart
+between processes of the same user; it is no boundary against that user, who can read the
+database directly ([storage](storage.md#migration-0013-partition-and-provenance)).
+
+A commit whose subject starts with `decision:` now shows up in
+`AXON_PARTITION=personal axon status`.
 
 ## Next
 

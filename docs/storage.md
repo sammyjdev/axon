@@ -169,6 +169,34 @@ compose file owns the tables. A role of its own comes with Fase 4.
 On the `legacy` lessons route, `LessonStore.init` gives the lessons database the same
 columns, the schema `provenance` and the same guard (`legacy_lessons_0013.sql`).
 
+### Adopting legacy rows: `axon partition adopt-legacy`
+
+```bash
+axon partition adopt-legacy --partition personal --project my-side-project
+axon partition adopt-legacy --partition personal --unscoped
+```
+
+A person runs it at a terminal: it refuses (`not_interactive`) when stdin or stdout is not
+a terminal. It takes exactly one scope: `--project <name>`, the legacy rows of that
+project, or `--unscoped`, the legacy rows with no project (code changes and lessons have
+no project, so only `--unscoped` reaches them). It prints the legacy rows per table, then
+asks the person to type the partition again; anything else refuses (`not_confirmed`) and
+changes nothing. A project listed in `work_projects` is adopted only into `employer`
+(`work_project`).
+
+In each database, one transaction writes the `provenance.adoption` row (partition, scope,
+counts, OS user, terminal) and then sets `identity_partition` on the rows. The guard
+accepts the change from NULL only with that row in the same transaction. The store goes
+first, the `legacy` lessons database second, with the same `adoption_id`. A run stopped
+between the two leaves the remaining lessons unreadable, which is closed, and running the
+same command again adopts them. With nothing to adopt it prints `0 rows changed` and
+writes no row.
+
+Adoption sets the partition and nothing else. The origin stays NULL: an adopted row stays
+read-only under the guard, and every read delivers it marked `[origin unknown]`. Adoption
+deletes nothing and has no way back in AXON: the `provenance.adoption` row records which
+rows were adopted, when and by whom.
+
 ## Code downgrade after 0013
 
 Once `0013` is applied, code from c12b086 to f65a928 refuses to open the store
