@@ -889,7 +889,7 @@ def session_duplicates() -> None:
     try:
         groups = asyncio.run(_report())
     except Exception as exc:
-        if schema_too_new(exc):
+        if schema_too_new(exc) or isinstance(exc, provenance.ScopeRefused):
             raise
         typer.echo(f"cannot reach the session store: {exc}", err=True)
         raise typer.Exit(1) from exc

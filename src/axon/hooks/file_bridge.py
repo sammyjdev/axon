@@ -20,6 +20,7 @@ from axon.context.brief_budget import BRIEF_BUDGET, pack_items
 from axon.context.fence import escape_untrusted, fence
 from axon.core.decision import Decision
 from axon.core.repo_identity import repo_identity
+from axon.provenance import partition_line, read_partition
 from axon.recall.validity_labels import decision_labels
 from axon.store.lessons import LessonHandle
 from axon.store.protocols import ActivityRepository
@@ -101,18 +102,20 @@ def _render(
     *,
     draft_count: int = 0,
     labels: dict[str, str] | None = None,
+    first_line: str = "",
 ) -> str:
     """Render the fenced brief. Only ``active`` decisions are admitted (CTX-01).
 
     ``labels`` (I-01, flag ``[recall] validity_labels``) prefixes a decision's summary with its
-    validity label; no decision is dropped for it.
+    validity label; no decision is dropped for it. ``first_line`` (the partition, Fase 3)
+    goes before the fence and counts in the byte budget.
     """
     active = [decision for decision in decisions if decision.status == "active"]
     fixed = escape_untrusted(_header(repo, active, draft_count, sessions))
     items = [escape_untrusted(item) for item in _brief_items(active, lessons, labels)]
-    room = BRIEF_BUDGET - len(fence(fixed).encode("utf-8"))
+    room = BRIEF_BUDGET - len((first_line + fence(fixed)).encode("utf-8"))
     packed = pack_items(items, room) if room > 0 else ""
-    return fence(fixed + packed)
+    return first_line + fence(fixed + packed)
 
 
 async def _lesson_catalog(bound: Store | None = None) -> list[LessonHandle]:
@@ -168,6 +171,7 @@ async def update_context_file(
     """
     root = Path(repo_root)
     repo = repo_identity(root)
+    partition = read_partition()  # no partition: no file, the previous one stays
     injectable = await store.find_injectable(repo)
     sessions = await _recent_sessions(repo, store, activity)
     bound = getattr(store, "bound_store", None)
@@ -185,6 +189,7 @@ async def update_context_file(
         sessions,
         draft_count=injectable.draft_count,
         labels=labels,
+        first_line=partition_line(partition),
     )
 
     axon_dir = root / ".axon"

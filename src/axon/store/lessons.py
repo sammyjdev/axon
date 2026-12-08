@@ -34,6 +34,7 @@ from axon.models.lesson import LessonRecord
 from axon.provenance import (
     check_existing,
     guard_refusals,
+    read_partition,
     register_session,
     require_scope,
     stamp,
@@ -197,11 +198,14 @@ class LessonStore:
 
     async def get(self, lesson_id: UUID) -> LessonRecord | None:
         """Return the lesson with ``lesson_id``, or None if there is none."""
+        partition = read_partition()
         con = await self._connect()
         try:
             row = await con.fetchrow(
-                f"SELECT {_COLS} FROM lessons WHERE id = $1",  # noqa: S608
+                f"SELECT {_COLS} FROM lessons WHERE id = $1"  # noqa: S608
+                " AND identity_partition = $2",
                 lesson_id,
+                partition,
             )
         finally:
             await con.close()
@@ -216,11 +220,14 @@ class LessonStore:
         collision-free ``source`` keys - like the corpus seed - are the
         only ones for whom "a match" and "the match" coincide.
         """
+        partition = read_partition()
         con = await self._connect()
         try:
             row = await con.fetchrow(
-                f"SELECT {_COLS} FROM lessons WHERE source = $1 LIMIT 1",  # noqa: S608
+                f"SELECT {_COLS} FROM lessons WHERE source = $1"  # noqa: S608
+                " AND identity_partition = $2 LIMIT 1",
                 source,
+                partition,
             )
         finally:
             await con.close()
@@ -272,10 +279,11 @@ class LessonStore:
         nothing. Lessons equal in rank and ``created_at`` come in the order of a key
         of their content, then of their id, so two loads of the same lessons agree.
         """
+        partition = read_partition()
         con = await self._connect()
         try:
-            params: list = [query]
-            clauses = [f"{_DOCUMENT} @@ q.query"]
+            params: list = [query, partition]
+            clauses = [f"{_DOCUMENT} @@ q.query", "identity_partition = $2"]
             if kind is not None:
                 params.append(kind)
                 clauses.append(f"kind = ${len(params)}")
@@ -328,10 +336,13 @@ class LessonStore:
         Newest first: a corpus grows, the render truncates, and the lesson written today is
         the one most likely to be about a mistake still being made.
         """
+        partition = read_partition()
         con = await self._connect()
         try:
             rows = await con.fetch(
-                f"SELECT id, kind, triggers FROM {TABLE} ORDER BY created_at DESC"  # noqa: S608
+                f"SELECT id, kind, triggers FROM {TABLE}"  # noqa: S608
+                " WHERE identity_partition = $1 ORDER BY created_at DESC",
+                partition,
             )
         finally:
             await con.close()

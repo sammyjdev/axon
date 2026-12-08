@@ -277,6 +277,7 @@ def traced_tool(
     risk: RiskClass,
     name: str | None = None,
     store: TraceStore | None = None,
+    touches_items: bool = True,
 ) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
     def decorator(
         fn: Callable[..., Awaitable[Any]],
@@ -337,12 +338,13 @@ def traced_tool(
                     )
                     raise exc
 
-            if risk in ("write", "destructive"):
-                from axon.provenance import ScopeRefused, require_scope
+            if touches_items:
+                from axon.provenance import ScopeRefused, read_partition, require_scope
 
-                # before any store opens: no scope, no write, and no row for the refusal
+                # before any store opens: no scope, no write, and no row for the refusal;
+                # a read needs the partition only, a write also the declared origin
                 try:
-                    require_scope()
+                    require_scope() if risk in ("write", "destructive") else read_partition()
                 except ScopeRefused as refused:
                     recorder.append_stage(
                         "error",

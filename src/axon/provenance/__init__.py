@@ -175,6 +175,12 @@ def read_partition() -> str:
     return check_partition(_read().partition)
 
 
+def partition_line(partition: str | None = None) -> str:
+    """The first line of `.axon/context.md` and of a handoff file: the partition it holds,
+    as an HTML comment so no renderer shows it."""
+    return f"<!-- axon partition: {partition or read_partition()} -->\n"
+
+
 def _is_work_project(project: str | None) -> bool:
     if not project:
         return False

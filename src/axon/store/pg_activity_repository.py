@@ -21,6 +21,7 @@ from axon.provenance import (
     check_existing,
     check_project,
     guard_refusals,
+    read_partition,
     register_session,
     require_scope,
     stamp,
@@ -240,19 +241,21 @@ class PostgresActivityRepository:
             return row["id"]
 
     async def get_evidence_links(self, *, target_type: str, target_id: str) -> list[dict]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT 
-                    id, target_type, target_id, session_id, 
+                SELECT
+                    id, target_type, target_id, session_id,
                     turn_id, event_id, relation, created_at
                 FROM activity_evidence_links
-                WHERE target_type = $1 AND target_id = $2
+                WHERE target_type = $1 AND target_id = $2 AND identity_partition = $3
                 ORDER BY created_at ASC
                 """,
                 target_type,
                 target_id,
+                partition,
             )
             return [dict(row) for row in rows]
 
@@ -267,10 +270,10 @@ class PostgresActivityRepository:
         pool = await self._ensure_pool()
         
         offset = int(cursor) if cursor else 0
-        where_clauses = []
-        args: list[object] = []
-        idx = 1
-        
+        where_clauses = ["identity_partition = $1"]
+        args: list[object] = [read_partition()]
+        idx = 2
+
         if project:
             where_clauses.append(f"project = ${idx}")
             args.append(project)
@@ -404,6 +407,7 @@ class PostgresActivityRepository:
                   AND e.content->>'text' ILIKE '%' || $1 || '%'
                   AND ($2::text IS NULL OR s.project = $2)
                   AND ($3::text IS NULL OR e.harness = $3)
+                  AND e.identity_partition = $5
                 ORDER BY e.occurred_at DESC
                 LIMIT $4
                 """,
@@ -411,6 +415,7 @@ class PostgresActivityRepository:
                 project,
                 harness,
                 limit,
+                read_partition(),
             )
         return [dict(r) for r in rows]
 
@@ -419,8 +424,10 @@ class PostgresActivityRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT * FROM activity_events WHERE session_id=$1 ORDER BY occurred_at",
+                "SELECT * FROM activity_events WHERE session_id=$1 AND identity_partition=$2 "
+                "ORDER BY occurred_at",
                 session_id,
+                read_partition(),
             )
         return [ActivityEvent(**dict(row)) for row in rows]
 
@@ -428,9 +435,9 @@ class PostgresActivityRepository:
         self, query: str, *, filters: ActivityFilters, limit: int, offset: int
     ) -> list[ActivityEvent]:
         """Events whose content holds `query`, newest first."""
-        where_clauses = ["e.content::text ILIKE $1"]
-        args: list[object] = [f"%{query}%"]
-        idx = 2
+        where_clauses = ["e.content::text ILIKE $1", "e.identity_partition = $2"]
+        args: list[object] = [f"%{query}%", read_partition()]
+        idx = 3
 
         if filters.project:
             where_clauses.append(f"s.project = ${idx}")
@@ -481,8 +488,14 @@ class PostgresActivityRepository:
     async def activity_size_bytes(self) -> ActivitySize:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            size = await con.fetchval("SELECT pg_total_relation_size('activity_events')")
-        return ActivitySize(int(size), "pg_total_relation_size")
+            # Only the rows of this process's partition count: the table size would
+            # disclose how much another partition holds.
+            size = await con.fetchval(
+                "SELECT COALESCE(sum(pg_column_size(e.*)), 0) FROM activity_events e "
+                "WHERE identity_partition = $1",
+                read_partition(),
+            )
+        return ActivitySize(int(size), "pg_column_size")
 
     @guard_refusals
     async def add_commit_link(
@@ -519,7 +532,9 @@ class PostgresActivityRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             row = await con.fetchrow(
-                "SELECT * FROM activity_sessions WHERE session_id = $1", session_id
+                "SELECT * FROM activity_sessions WHERE session_id = $1 AND identity_partition = $2",
+                session_id,
+                read_partition(),
             )
         return dict(row) if row else None
 
@@ -529,15 +544,21 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT session_id FROM activity_sessions "
-                "WHERE source_id = $1 || '::' || session_id ORDER BY created_at",
+                "WHERE source_id = $1 || '::' || session_id AND identity_partition = $2 "
+                "ORDER BY created_at",
                 path,
+                read_partition(),
             )
         return [r["session_id"] for r in rows]
 
     async def list_session_ids(self) -> list[str]:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            rows = await con.fetch("SELECT session_id FROM activity_sessions ORDER BY created_at")
+            rows = await con.fetch(
+                "SELECT session_id FROM activity_sessions WHERE identity_partition = $1 "
+                "ORDER BY created_at",
+                read_partition(),
+            )
         return [r["session_id"] for r in rows]
 
     async def list_tool_events(self, session_id: str) -> list[dict]:
@@ -548,9 +569,11 @@ class PostgresActivityRepository:
                 SELECT event_id, call_id, kind, content, occurred_at
                 FROM activity_events
                 WHERE session_id = $1 AND kind IN ('tool_call', 'tool_result')
+                  AND identity_partition = $2
                 ORDER BY occurred_at, event_id
                 """,
                 session_id,
+                read_partition(),
             )
         return [dict(r) for r in rows]
 
@@ -568,9 +591,11 @@ class PostgresActivityRepository:
                 WHERE l.target_type = 'commit' AND l.relation = 'produced'
                   AND (l.target_id = $1
                        OR ($1 LIKE l.target_id || '%' AND length(l.target_id) >= 7))
+                  AND l.identity_partition = $2 AND s.identity_partition = $2
                 ORDER BY occurred_at
                 """,
                 commit,
+                read_partition(),
             )
         return [dict(r) for r in rows]
 
@@ -588,12 +613,14 @@ class PostgresActivityRepository:
                   AND content->>'role' = 'user'
                   AND COALESCE(content->>'injected', 'false') <> 'true'
                   AND COALESCE(content->>'text', content->'content'->0->>'text', '') <> ''
+                  AND identity_partition = $4
                 ORDER BY occurred_at DESC, event_id DESC
                 LIMIT $3
                 """,
                 session_id,
                 before,
                 limit,
+                read_partition(),
             )
         return [r["text"] for r in reversed(rows)]
 
@@ -614,13 +641,16 @@ class PostgresActivityRepository:
                         SELECT max(occurred_at) AS last_at FROM activity_events e
                         -- usage snapshots carry the import time, not the session's
                         WHERE e.session_id = s.session_id AND e.kind <> 'usage'
+                          AND e.identity_partition = $3
                     ) l ON l.last_at IS NOT NULL
                     WHERE s.project = $1 AND s.parent_session_id IS NULL
+                      AND s.identity_partition = $3
                     ORDER BY l.last_at DESC, s.session_id
                     LIMIT $2
                     """,
                     project,
                     limit,
+                    read_partition(),
                 )
             except asyncpg.UndefinedTableError:
                 return []  # migration 0006 not applied here yet: nothing is recorded

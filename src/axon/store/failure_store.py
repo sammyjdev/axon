@@ -22,6 +22,7 @@ from axon.identity import require_identity
 from axon.provenance import (
     check_project,
     guard_refusals,
+    read_partition,
     register_session,
     require_scope,
     stamp,
@@ -86,9 +87,9 @@ class FailureStore:
 
     async def get_recent_failures(self, project: str, limit: int = 10) -> list[FailureRecord]:
         rows = await self._fetch(
-            "SELECT * FROM failure_record WHERE project = $1"
+            "SELECT * FROM failure_record WHERE project = $1 AND identity_partition = $3"
             " ORDER BY created_at DESC LIMIT $2",
-            project, limit,
+            project, limit, read_partition(),
         )
         return [self._row_to_failure(row) for row in rows]
 
@@ -98,14 +99,16 @@ class FailureStore:
         if project is None:
             rows = await self._fetch(
                 "SELECT * FROM failure_record WHERE tags_json LIKE $1"
+                " AND identity_partition = $3"
                 " ORDER BY created_at DESC LIMIT $2",
-                self._tag_pattern(tag), limit,
+                self._tag_pattern(tag), limit, read_partition(),
             )
         else:
             rows = await self._fetch(
                 "SELECT * FROM failure_record WHERE project = $1 AND tags_json LIKE $2"
+                " AND identity_partition = $4"
                 " ORDER BY created_at DESC LIMIT $3",
-                project, self._tag_pattern(tag), limit,
+                project, self._tag_pattern(tag), limit, read_partition(),
             )
         return [self._row_to_failure(row) for row in rows]
 
@@ -114,11 +117,11 @@ class FailureStore:
     ) -> list[tuple[str, int]]:
         rows = await self._fetch(
             "SELECT probable_cause, COUNT(*) AS occurrences"
-            " FROM failure_record WHERE project = $1"
+            " FROM failure_record WHERE project = $1 AND identity_partition = $4"
             " GROUP BY probable_cause"
             " HAVING COUNT(*) >= $2"
             " ORDER BY occurrences DESC, probable_cause ASC LIMIT $3",
-            project, min_occurrences, limit,
+            project, min_occurrences, limit, read_partition(),
         )
         return [(str(row["probable_cause"]), int(row["occurrences"])) for row in rows]
 

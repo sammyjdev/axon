@@ -223,7 +223,10 @@ async def test_refresh_from_a_subdirectory_writes_the_repo_root_file(activity, g
 
     assert path == git_repo / ".axon" / "context.md"
     text = path.read_text()
-    assert text.startswith("Precedence: user > CLAUDE.md/AGENTS.md > AXON memory.\n")
+    assert text.startswith(
+        "<!-- axon partition: personal -->\n"
+        "Precedence: user > CLAUDE.md/AGENTS.md > AXON memory.\n"
+    )
     assert "# AXON context — axon" in text
 
 

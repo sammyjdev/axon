@@ -19,6 +19,7 @@ from axon.provenance import (
     check_existing,
     check_project,
     guard_refusals,
+    read_partition,
     register_session,
     require_scope,
     stamp,
@@ -214,12 +215,13 @@ class PostgresSessionRepository:
             return found["id"] if found else None
 
     async def get_session_memories(self, project: str, limit: int = 3) -> list[SessionMemory]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                f"{_MEMORY_SELECT} WHERE project=$1"
+                f"{_MEMORY_SELECT} WHERE project=$1 AND identity_partition = $3"
                 " ORDER BY created_at DESC, id DESC LIMIT $2",
-                project, limit,
+                project, limit, partition,
             )
         return [row_to_session_memory(r) for r in rows]
 
@@ -227,13 +229,15 @@ class PostgresSessionRepository:
         """(project, kept id, extra ids) per group of rows with no session id that
         share project, raw_turns and the exact summary text. Reads only: such a
         row says nothing reliable about which session wrote it (#187)."""
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT project, array_agg(id ORDER BY created_at DESC, id DESC) AS ids"
-                " FROM session_memory WHERE session_id IS NULL"
+                " FROM session_memory WHERE session_id IS NULL AND identity_partition = $1"
                 " GROUP BY project, raw_turns, summary HAVING count(*) > 1"
-                " ORDER BY project, min(id)"
+                " ORDER BY project, min(id)",
+                partition,
             )
         return [(r["project"], r["ids"][0], list(r["ids"][1:])) for r in rows]
 
@@ -265,12 +269,14 @@ class PostgresSessionRepository:
             return new_id
 
     async def get_notes(self, project: str, limit: int = 10) -> list[SessionNote]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT id, project, body, created_at FROM session_note"
-                " WHERE project=$1 ORDER BY created_at DESC LIMIT $2",
-                project, limit,
+                " WHERE project=$1 AND identity_partition = $3"
+                " ORDER BY created_at DESC LIMIT $2",
+                project, limit, partition,
             )
         return [row_to_session_note(r) for r in rows]
 
@@ -298,12 +304,14 @@ class PostgresSessionRepository:
         await self.save_code_change_inner(change)
 
     async def get_recent_changes(self, file_path: str, limit: int = 5) -> list[CodeChange]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT commit_hash, file_path, diff_summary, why, changed_at FROM code_change"
-                " WHERE file_path=$1 ORDER BY changed_at DESC LIMIT $2",
-                file_path, limit,
+                " WHERE file_path=$1 AND identity_partition = $3"
+                " ORDER BY changed_at DESC LIMIT $2",
+                file_path, limit, partition,
             )
         return [row_to_code_change(r) for r in rows]
 
@@ -353,32 +361,46 @@ class PostgresSessionRepository:
             )
 
     async def all_memories(self) -> list[SessionMemory]:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as con:
-            rows = await con.fetch(f"{_MEMORY_SELECT} ORDER BY created_at, id")
-        return [row_to_session_memory(r) for r in rows]
-
-    async def all_notes(self) -> list[SessionNote]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT id, project, body, created_at FROM session_note ORDER BY created_at")
+                f"{_MEMORY_SELECT} WHERE identity_partition = $1 ORDER BY created_at, id",
+                partition,
+            )
+        return [row_to_session_memory(r) for r in rows]
+
+    async def all_notes(self) -> list[SessionNote]:
+        partition = read_partition()
+        pool = await self._ensure_pool()
+        async with pool.acquire() as con:
+            rows = await con.fetch(
+                "SELECT id, project, body, created_at FROM session_note"
+                " WHERE identity_partition = $1 ORDER BY created_at",
+                partition,
+            )
         return [row_to_session_note(r) for r in rows]
 
     async def all_code_changes(self) -> list[CodeChange]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT commit_hash, file_path, diff_summary, why, changed_at"
-                " FROM code_change ORDER BY changed_at")
+                " FROM code_change WHERE identity_partition = $1 ORDER BY changed_at",
+                partition,
+            )
         return [row_to_code_change(r) for r in rows]
 
     async def all_sessions(self) -> list[dict]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT id, agent, repo, started_at, ended_at, context_payload"
-                " FROM sessions ORDER BY started_at")
+                " FROM sessions WHERE identity_partition = $1 ORDER BY started_at",
+                partition,
+            )
         return [dict(r) for r in rows]
 
     async def close(self) -> None:

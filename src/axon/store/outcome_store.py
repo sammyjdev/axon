@@ -19,6 +19,7 @@ from axon.identity import require_identity
 from axon.provenance import (
     check_project,
     guard_refusals,
+    read_partition,
     register_session,
     require_scope,
     stamp,
@@ -85,8 +86,9 @@ class OutcomeStore:
     ) -> list[OutcomeRecord]:
         rows = await self._fetch(
             "SELECT * FROM outcome_record WHERE project = $1 AND context = $2"
+            " AND identity_partition = $4"
             " ORDER BY created_at DESC LIMIT $3",
-            project, context, limit,
+            project, context, limit, read_partition(),
         )
         return [self._row_to_outcome(row) for row in rows]
 
@@ -94,8 +96,8 @@ class OutcomeStore:
         self, tag: str, *, project: str | None = None,
         context: str | None = None, limit: int = 10,
     ) -> list[OutcomeRecord]:
-        conditions: list[str] = []
-        params: list[object] = []
+        conditions: list[str] = ["identity_partition = $1"]
+        params: list[object] = [read_partition()]
         if project is not None:
             params.append(project)
             conditions.append(f"project = ${len(params)}")

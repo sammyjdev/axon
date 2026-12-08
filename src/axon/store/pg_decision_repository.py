@@ -22,6 +22,7 @@ from axon.provenance import (
     check_existing,
     check_project,
     guard_refusals,
+    read_partition,
     register_session,
     require_scope,
     stamp,
@@ -117,26 +118,30 @@ class PostgresDecisionRepository:
             )
 
     async def find_decisions_by_symbol(self, symbol_id: str) -> list[Decision]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT frontmatter FROM decisions"
                 " WHERE EXISTS (SELECT 1 FROM jsonb_array_elements_text(frontmatter->'symbols') v"
-                "               WHERE v = $1)"
+                "               WHERE v = $1) AND identity_partition = $2"
                 " ORDER BY created_at DESC",
-                symbol_id,
+                symbol_id, partition,
             )
         return [Decision(**r["frontmatter"]) for r in rows]
 
     async def find_decision_by_git_hash(
         self, git_hash: str, *, repo: str | None = None
     ) -> Decision | None:
+        params: list = [git_hash, read_partition()]
         pool = await self._ensure_pool()
-        sql = "SELECT frontmatter FROM decisions WHERE frontmatter->>'git_hash' = $1"
-        params: list = [git_hash]
+        sql = (
+            "SELECT frontmatter FROM decisions WHERE frontmatter->>'git_hash' = $1"
+            " AND identity_partition = $2"
+        )
         if repo is not None:
             params.append(repo)
-            sql += " AND frontmatter->>'repo' = $2"
+            sql += " AND frontmatter->>'repo' = $3"
         sql += " ORDER BY created_at DESC LIMIT 1"
         async with pool.acquire() as con:
             rows = await con.fetch(sql, *params)
@@ -145,22 +150,24 @@ class PostgresDecisionRepository:
         return Decision(**rows[0]["frontmatter"])
 
     async def find_decisions_by_git_hash(self, git_hash: str) -> list[Decision]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT frontmatter FROM decisions WHERE frontmatter->>'git_hash' = $1"
-                " ORDER BY created_at",
-                git_hash,
+                " AND identity_partition = $2 ORDER BY created_at",
+                git_hash, partition,
             )
         return [Decision(**r["frontmatter"]) for r in rows]
 
     async def find_decisions_by_repo(self, repo: str, limit: int = 20) -> list[Decision]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT frontmatter FROM decisions WHERE frontmatter->>'repo' = $1"
-                " ORDER BY created_at DESC LIMIT $2",
-                repo, limit,
+                " AND identity_partition = $3 ORDER BY created_at DESC LIMIT $2",
+                repo, limit, partition,
             )
         return [Decision(**r["frontmatter"]) for r in rows]
 
@@ -174,21 +181,22 @@ class PostgresDecisionRepository:
         exactly (CTX-01, CTX-02). Drafts, superseded and deprecated rows stay
         out of ``active``. The draft count ignores ``file``.
         """
+        partition = read_partition()
         pool = await self._ensure_pool()
         file_key = None if file is None else Path(file).as_posix()
         async with pool.acquire() as con:
             if file_key is None:
                 rows = await con.fetch(
                     "SELECT frontmatter FROM decisions"
-                    " WHERE frontmatter->>'repo' = $1"
+                    " WHERE frontmatter->>'repo' = $1 AND identity_partition = $2"
                     " AND frontmatter->>'status' = 'active'"
                     " ORDER BY created_at DESC, id DESC",
-                    repo,
+                    repo, partition,
                 )
             else:
                 rows = await con.fetch(
                     "SELECT frontmatter FROM decisions"
-                    " WHERE frontmatter->>'repo' = $1"
+                    " WHERE frontmatter->>'repo' = $1 AND identity_partition = $3"
                     " AND frontmatter->>'status' = 'active'"
                     " AND EXISTS ("
                     "   SELECT 1 FROM jsonb_array_elements_text("
@@ -199,12 +207,13 @@ class PostgresDecisionRepository:
                     " ORDER BY created_at DESC, id DESC",
                     repo,
                     file_key,
+                    partition,
                 )
             draft_count = await con.fetchval(
                 "SELECT COUNT(*)::int FROM decisions"
-                " WHERE frontmatter->>'repo' = $1"
+                " WHERE frontmatter->>'repo' = $1 AND identity_partition = $2"
                 " AND frontmatter->>'status' = 'draft'",
-                repo,
+                repo, partition,
             )
         return InjectableDecisions(
             active=[Decision(**row["frontmatter"]) for row in rows],
@@ -212,23 +221,31 @@ class PostgresDecisionRepository:
         )
 
     async def all_decisions(self) -> list[Decision]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            rows = await con.fetch("SELECT frontmatter FROM decisions ORDER BY created_at")
+            rows = await con.fetch(
+                "SELECT frontmatter FROM decisions WHERE identity_partition = $1"
+                " ORDER BY created_at",
+                partition,
+            )
         return [Decision(**r["frontmatter"]) for r in rows]
 
     async def latest_decision_ts(self) -> datetime | None:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            return await con.fetchval("SELECT MAX(created_at) FROM decisions")
+            return await con.fetchval(
+                "SELECT MAX(created_at) FROM decisions WHERE identity_partition = $1", partition
+            )
 
     async def validation_stats(self, *, repo: str | None = None, threshold: float) -> dict:
+        params: list[object] = [threshold, read_partition()]
         pool = await self._ensure_pool()
-        where = ""
-        params: list[object] = [threshold]
+        where = " WHERE identity_partition = $2"
         if repo is not None:
             params.append(repo)
-            where = " WHERE frontmatter->>'repo' = $2"
+            where += " AND frontmatter->>'repo' = $3"
         async with pool.acquire() as con:
             row = await con.fetchrow(
                 "SELECT"  # noqa: S608
@@ -243,9 +260,14 @@ class PostgresDecisionRepository:
 
     async def all_projects(self) -> list[str]:
         """Distinct projects that have at least one ADR (for `pb adr sync`)."""
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            rows = await con.fetch("SELECT DISTINCT project FROM adr ORDER BY project")
+            rows = await con.fetch(
+                "SELECT DISTINCT project FROM adr WHERE identity_partition = $1"
+                " ORDER BY project",
+                partition,
+            )
         return [r["project"] for r in rows]
 
     async def next_decision_id(self) -> str:
@@ -315,12 +337,14 @@ class PostgresDecisionRepository:
         return await self.save_adr_inner(adr)
 
     async def get_adrs(self, project: str, limit: int = 10) -> list[ADR]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT id, project, title, context, decision, rationale, created_at, provenance"
-                " FROM adr WHERE project=$1 ORDER BY created_at DESC LIMIT $2",
-                project, limit,
+                " FROM adr WHERE project=$1 AND identity_partition = $3"
+                " ORDER BY created_at DESC LIMIT $2",
+                project, limit, partition,
             )
         return [
             ADR(

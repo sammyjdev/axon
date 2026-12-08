@@ -618,8 +618,11 @@ async def axon_handoff(
     repo = _resolve_repo(repo)
     context = await recall_context(repo, store=store)
 
+    from axon.provenance import partition_line  # noqa: PLC0415
+
     brief = (
-        f"# AXON handoff -> {to_agent}\n"
+        partition_line()
+        + f"# AXON handoff -> {to_agent}\n"
         f"repo: {repo}\n"
         f"date: {datetime.now(UTC).isoformat()}\n\n"
     )
@@ -684,7 +687,8 @@ async def _probe_postgres() -> None:
 
 
 @mcp.tool()
-@traced_tool(risk="read")
+# reads no item: it probes Postgres, the vault and git, so it runs without a partition
+@traced_tool(risk="read", touches_items=False)
 async def axon_health() -> str:
     """Report the health of each AXON subsystem.
 
