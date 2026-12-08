@@ -128,7 +128,8 @@ async def test_t04_ac4_way_back_lets_older_code_open_and_keeps_rows(dsn, tmp_pat
     """T-04 AC4: WHEN the way back of docs/storage.md runs on a database with acts THEN 0011 code opens it, the guards are gone, and no row changes."""
     con = await _at_0011(dsn, tmp_path)
     try:
-        await apply_pg_migrations(con)
+        # the way back of 0012 runs on a database at 0012; after 0013 its own comes first
+        await apply_pg_migrations(con, h.migrations_through(tmp_path / "at-0012", "0012"))
         await _with_acts(con)
         old_code = h.migrations_through(tmp_path / "old", "0011")
         with pytest.raises(StoreSchemaTooNew):

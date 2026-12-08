@@ -154,12 +154,16 @@ async def test_on_commit_idempotent_skip_regenerates_context_md(
 async def test_on_commit_idempotent_skip_updates_agent_when_changed(
     store: SessionStore, git_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("AXON_AGENT", raising=False)
+    # AXON_AGENT is `test-agent` (conftest): a declared agent that is no harness label
     decision_id = await on_commit(store=store, cwd=git_repo)
     found = (await store.find_decisions_by_repo("myrepo"))[0]
     assert found.agent == "manual"
 
+    from axon import provenance
+
+    # the next commit is another hook process, which reads its scope afresh (Fase 3)
     monkeypatch.setenv("AXON_AGENT", "claude-code")
+    provenance.reset_for_tests()
     second_id = await on_commit(store=store, cwd=git_repo)
     assert second_id == decision_id
     found = (await store.find_decisions_by_repo("myrepo"))[0]
