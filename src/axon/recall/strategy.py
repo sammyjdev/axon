@@ -28,6 +28,9 @@ _W_SEMANTIC = 0.4
 _W_VALIDATION = 0.2
 _RECENCY_HALFLIFE_DAYS = 14.0
 _REPO_LIMIT = 30
+# Validity labels compare a listed decision with the repo's recent ones, listed or not, so a
+# newer decision outside the top 30 still marks an older listed one (I-01).
+_LABEL_POOL = 200
 
 # Soft-supersession (opt-in, default off). A stale decision keeps its place in
 # the result but its rank is multiplied by this near-zero factor, mirroring
@@ -93,6 +96,7 @@ async def recall_context(
     similarity: PairwiseSimilarity | None = None,
     similarity_threshold: float = _SCOPE_SIM_THRESHOLD,
     near_dup_threshold: float = _NEAR_DUP_THRESHOLD,
+    validity_labels: bool | None = None,
 ) -> str:
     """Recall a compact, ranked context summary for a repo.
 
@@ -105,6 +109,11 @@ async def recall_context(
     Soft supersession (``enable_supersession``, default off) demotes stale
     decisions in the ranking without dropping them (see dec-115). It is purely
     additive: with the flag off the result is byte-for-byte the legacy ranking.
+
+    Validity labels (``validity_labels``; ``None`` reads ``[recall] validity_labels`` of
+    axon.toml, off by default) put ``[superseded by …]``, ``[expired …]`` or
+    ``[in conflict with …]`` before the summary of each such decision of ``repo`` (I-01). No
+    decision leaves the list and nothing is written. Off, the output is unchanged.
     """
     files = files or []
     symbols = symbols or []
@@ -178,7 +187,17 @@ async def recall_context(
         )
 
     ranked = sorted(candidates.values(), key=lambda c: c.rank, reverse=True)
-    return _render(repo, ranked, token_budget)
+    if validity_labels is None:
+        from axon.config.runtime import recall_validity_labels
+
+        validity_labels = recall_validity_labels()
+    if not validity_labels:
+        return _render(repo, ranked, token_budget)
+    from axon.recall.validity_labels import decision_labels
+
+    listed = [c.decision for c in candidates.values() if c.decision is not None]
+    pool = [*listed, *await store.find_decisions_by_repo(repo, limit=_LABEL_POOL)]
+    return _render(repo, ranked, token_budget, labels=decision_labels(pool, repo, now))
 
 
 def _scope(decision: Decision) -> set[str]:
@@ -250,14 +269,22 @@ def _clip(summary: str) -> str:
     return summary[: _RENDER_WIDTH - 1].rstrip() + "…"
 
 
-def _render(repo: str, ranked: list[_Candidate], token_budget: int) -> str:
+def _render(
+    repo: str,
+    ranked: list[_Candidate],
+    token_budget: int,
+    labels: dict[str, str] | None = None,
+) -> str:
     header = f"## AXON recall — {repo}"
     if not ranked:
         return f"{header}\n(no decisions recalled)"
     lines = [header]
     used = _estimate_tokens(header)
     for cand in ranked:
-        line = f"- {cand.decision_id} (rank {cand.rank:.2f}): {_clip(cand.summary)}"
+        summary = _clip(cand.summary)
+        if labels and cand.decision_id in labels:
+            summary = f"{labels[cand.decision_id]} {summary}"
+        line = f"- {cand.decision_id} (rank {cand.rank:.2f}): {summary}"
         cost = _estimate_tokens(line)
         if used + cost > token_budget:
             break

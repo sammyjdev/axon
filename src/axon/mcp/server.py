@@ -568,7 +568,16 @@ async def axon_search(query: str, repo: str | None = None) -> str:
     hits = [d for d in decisions if needle in d.summary.lower()]
     if not hits:
         return f"no decisions matching {query!r} in {repo}."
-    return "\n".join(f"- {d.id} ({d.status}): {d.summary}" for d in hits)
+    from axon.config.runtime import recall_validity_labels  # noqa: PLC0415
+
+    if not recall_validity_labels():
+        return "\n".join(f"- {d.id} ({d.status}): {d.summary}" for d in hits)
+    from axon.recall.validity_labels import decision_labels, with_label  # noqa: PLC0415
+
+    labels = decision_labels(decisions, repo, datetime.now(UTC))
+    return "\n".join(
+        f"- {d.id} ({d.status}): {with_label(d.summary, labels.get(d.id))}" for d in hits
+    )
 
 
 @mcp.tool()

@@ -588,3 +588,13 @@ def work_projects() -> set[str]:
     from axon.identity import resolve_gates
 
     return set(resolve_gates().work_projects or ())
+
+
+def recall_validity_labels() -> bool:
+    """``[recall] validity_labels`` of axon.toml (I-01). Off unless it is literally ``true``.
+
+    With it on, recall, ``.axon/context.md`` and ``axon_search`` put a validity label on each
+    superseded, expired or in-conflict decision; nothing is hidden and nothing is stored.
+    """
+    recall = _load_toml_payload().get("recall")
+    return isinstance(recall, dict) and recall.get("validity_labels") is True
