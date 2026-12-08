@@ -54,5 +54,25 @@ def test_unit_spacing_does_not_matter() -> None:
     assert same("cache TTL 60s", "cache TTL 300 s")
 
 
+def test_a_unit_after_a_number_is_part_of_the_value() -> None:
+    # Criterion 2, "numbers with units": the unit is masked with its number.
+    assert same("memory limit is 512 MB", "memory limit is 2 GB")
+    assert same("memory limit is 512MB", "memory limit is 2 GiB")
+    assert same("cache TTL 60 s", "cache TTL 5 min")
+    assert same("Retenção: 30 dias", "retenção: 2 semanas")
+    assert same("timeout de 500 ms", "timeout de 2 segundos")
+    assert same("sample 10% of traces", "sample 25 % of traces")
+    assert fact_of("memory limit is 512 MB").values == ("512 mb",)
+    assert fact_of("memory limit is 2GB").values == ("2 gb",)
+
+
+def test_only_the_closed_unit_list_is_masked() -> None:
+    # A word that is not a unit stays in the key; a unit word with no number before it too.
+    assert not same("60 requests per minute", "30 requests per second")
+    assert not same("5 replicas", "5 workers")
+    assert not same("limit in MB is 5", "limit in GB is 5")
+    assert fact_of("memory limit is 512 megabits").key == "memory limit is <v> megabits"
+
+
 def test_same_number_in_different_facts_is_not_same_fact() -> None:
     assert not same("keep logs for 30 days", "keep backups for 30 days")
