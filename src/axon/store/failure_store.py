@@ -19,6 +19,7 @@ import asyncpg
 from pydantic import BaseModel, Field
 
 from axon.identity import require_identity
+from axon.provenance import check_project, register_session, require_scope, stamp
 from axon.store.pg_migrations import migrate_database
 
 if TYPE_CHECKING:
@@ -56,16 +57,23 @@ class FailureStore:
         return await asyncpg.connect(self._dsn)
 
     async def save_failure(self, failure: FailureRecord) -> int:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, failure.project)
         con = await self._connect()
         try:
-            return await con.fetchval(
-                "INSERT INTO failure_record"
-                " (project, operation, error_message, probable_cause, tags_json, created_at)"
-                " VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-                failure.project, failure.operation, failure.error_message,
-                failure.probable_cause, json.dumps(failure.tags), failure.created_at,
-            )
+            async with con.transaction():
+                await register_session(con, scope)
+                return await con.fetchval(
+                    "INSERT INTO failure_record"
+                    " (project, operation, error_message, probable_cause, tags_json, created_at,"
+                    " identity_partition, origin_agent, origin_session, origin_commit,"
+                    " source_session)"
+                    " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+                    failure.project, failure.operation, failure.error_message,
+                    failure.probable_cause, json.dumps(failure.tags), failure.created_at,
+                    *stamp(scope),
+                )
         finally:
             await con.close()
 

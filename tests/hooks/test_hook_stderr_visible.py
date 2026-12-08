@@ -20,7 +20,7 @@ _LINE = "[axon] git hook: restricted tree, skipped"
 def test_skip_line_reaches_git_stderr(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     tree = make_tree(tmp_path, monkeypatch)
     repo = init_repo(tree.T / "repo")
-    install_hooks(repo)
+    install_hooks(repo, partition="personal")
 
     # S603: argv list, no shell, fixed arguments; S607: git is looked up on PATH
     # https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true/
@@ -52,7 +52,7 @@ def test_reinstall_drops_the_redirect(hook: str, tmp_path: Path):
         encoding="utf-8",
     )
 
-    install_hooks(tmp_path)
+    install_hooks(tmp_path, partition="personal")
 
     text = (hooks / hook).read_text(encoding="utf-8")
     assert "echo mine" in text

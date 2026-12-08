@@ -116,6 +116,9 @@ async def _require_bearer_token(
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """One store for the process, opened and migrated here and not per request."""
+    from axon.provenance import set_process_kind
+
+    set_process_kind("serve-http")
     await open_process_store()
     try:
         yield

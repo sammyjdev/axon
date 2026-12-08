@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import asyncpg
 
 from axon.identity import require_identity
+from axon.provenance import check_project, register_session, require_scope, stamp
 from axon.store._session_columns import (
     SESSION_MEMORY_SELECT,
     row_to_code_change,
@@ -38,12 +39,15 @@ _MEMORY_SELECT = f"SELECT {', '.join(SESSION_MEMORY_SELECT)} FROM session_memory
 # A keyed row keeps one snapshot per kind, each the greatest by its own data, so
 # the stored row does not depend on the order the snapshots arrive in. Parameters:
 # $1 project, $2 summary, $3 raw_turns, $4 created_at, $5 session_id, $6 the digest
-# of the summary. A row of another project is never updated: the statement then returns no id.
+# of the summary, $7-$11 the partition and the origin (axon.provenance.stamp). A row of
+# another project is never updated: the statement then returns no id. The origin columns
+# are never SET: a row keeps its first origin.
 _UPSERT_COMPACT = """
 INSERT INTO session_memory
     (project, summary, raw_turns, created_at, session_id, summary_digest,
-     compact_summary, compact_created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $2, $4)
+     compact_summary, compact_created_at,
+         identity_partition, origin_agent, origin_session, origin_commit, source_session)
+VALUES ($1, $2, $3, $4, $5, $6, $2, $4, $7, $8, $9, $10, $11)
 ON CONFLICT (session_id) WHERE session_id IS NOT NULL DO UPDATE SET
     compact_summary = CASE
         WHEN session_memory.compact_created_at IS NULL
@@ -77,8 +81,9 @@ _NEWER_DIGEST = """
 _UPSERT_DIGEST = f"""
 INSERT INTO session_memory
     (project, summary, raw_turns, created_at, session_id, summary_digest,
-     digest_summary, digest_raw_turns, digest_created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $2, $3, $4)
+     digest_summary, digest_raw_turns, digest_created_at,
+         identity_partition, origin_agent, origin_session, origin_commit, source_session)
+VALUES ($1, $2, $3, $4, $5, $6, $2, $3, $4, $7, $8, $9, $10, $11)
 ON CONFLICT (session_id) WHERE session_id IS NOT NULL DO UPDATE SET
     digest_summary = CASE WHEN {_NEWER_DIGEST}
         THEN EXCLUDED.digest_summary ELSE session_memory.digest_summary END,
@@ -136,20 +141,24 @@ class PostgresSessionRepository:
             await apply_pg_migrations(con)
 
     async def save_session_memory(self, mem: SessionMemory) -> int:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, mem.project)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
+            await register_session(con, scope)
             if mem.session_id is not None:
                 return await self._upsert_session_memory(con, mem)
             new_id = await con.fetchval(
                 "INSERT INTO session_memory"
-                " (project, summary, raw_turns, created_at, summary_digest)"
-                " VALUES ($1, $2, $3, $4, $5)"
+                " (project, summary, raw_turns, created_at, summary_digest,"
+                " identity_partition, origin_agent, origin_session, origin_commit, source_session)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
                 " ON CONFLICT (project, summary_digest, raw_turns, created_at)"
                 " WHERE session_id IS NULL DO NOTHING"
                 " RETURNING id",
                 mem.project, mem.summary, mem.raw_turns, mem.created_at,
-                text_digest(mem.summary),
+                text_digest(mem.summary), *stamp(scope),
             )
             if new_id is None:
                 new_id = await con.fetchval(
@@ -164,13 +173,16 @@ class PostgresSessionRepository:
         self, con: asyncpg.Connection, mem: SessionMemory
     ) -> int:
         """One row per session id; a compact summary is a snapshot with no turns."""
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, mem.project)
         statement = _UPSERT_COMPACT if mem.raw_turns == 0 else _UPSERT_DIGEST
         async with con.transaction():
+            await register_session(con, scope)
             row_id = await con.fetchval(
                 statement,
                 mem.project, mem.summary, mem.raw_turns, mem.created_at, mem.session_id,
-                text_digest(mem.summary),
+                text_digest(mem.summary), *stamp(scope, source_session=mem.session_id),
             )
             if row_id is not None:
                 shown = await con.fetchval(_SHOW_PICK, mem.session_id, mem.project)
@@ -209,15 +221,20 @@ class PostgresSessionRepository:
         return [(r["project"], r["ids"][0], list(r["ids"][1:])) for r in rows]
 
     async def save_note(self, note: SessionNote) -> int:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, note.project)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
+            await register_session(con, scope)
             new_id = await con.fetchval(
-                "INSERT INTO session_note (project, body, created_at, body_digest)"
-                " VALUES ($1, $2, $3, $4)"
+                "INSERT INTO session_note (project, body, created_at, body_digest,"
+                " identity_partition, origin_agent, origin_session, origin_commit, source_session)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
                 " ON CONFLICT (project, body_digest, created_at) DO NOTHING"
                 " RETURNING id",
                 note.project, note.body, note.created_at, text_digest(note.body),
+                *stamp(scope),
             )
             if new_id is None:
                 new_id = await con.fetchval(
@@ -238,17 +255,21 @@ class PostgresSessionRepository:
         return [row_to_session_note(r) for r in rows]
 
     async def save_code_change_inner(self, change: CodeChange) -> None:
+        scope = require_scope()
         require_identity(record=False)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             await con.execute(
-                "INSERT INTO code_change (commit_hash, file_path, diff_summary, why, changed_at)"
-                " VALUES ($1, $2, $3, $4, $5)"
+                "INSERT INTO code_change"
+                " (commit_hash, file_path, diff_summary, why, changed_at,"
+                " identity_partition, origin_agent, origin_session, origin_commit, source_session)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
                 " ON CONFLICT (commit_hash, file_path) DO UPDATE SET"
                 " diff_summary=excluded.diff_summary, why=excluded.why,"
                 " changed_at=excluded.changed_at",
                 change.commit_hash, change.file_path, change.diff_summary, change.why,
-                change.changed_at,
+                change.changed_at, *stamp(scope, commit=change.commit_hash),
             )
 
     async def save_code_change(self, change: CodeChange) -> None:
@@ -267,19 +288,25 @@ class PostgresSessionRepository:
     async def save_session(
         self, session_id: str, agent: str, repo: str, *, context_payload: str = ""
     ) -> None:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, repo)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             await con.execute(
-                "INSERT INTO sessions (id, agent, repo, started_at, ended_at, context_payload)"
-                " VALUES ($1, $2, $3, $4, NULL, $5)"
+                "INSERT INTO sessions"
+                " (id, agent, repo, started_at, ended_at, context_payload,"
+                " identity_partition, origin_agent, origin_session, origin_commit, source_session)"
+                " VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10)"
                 " ON CONFLICT (id) DO UPDATE SET agent=excluded.agent, repo=excluded.repo,"
                 " context_payload=excluded.context_payload",
                 session_id, agent, repo, datetime.now(UTC),
-                json.dumps({"recall": context_payload}),
+                json.dumps({"recall": context_payload}), *stamp(scope),
             )
 
     async def end_session(self, session_id: str) -> str | None:
+        require_scope()
         require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:

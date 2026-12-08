@@ -33,9 +33,23 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+class _ScopeGroup(StoreErrorGroup):
+    """A refusal of the partition or the declared origin (Fase 3) is one line on
+    stderr and exit 2, from any command, not a traceback."""
+
+    def invoke(self, ctx: typer.Context) -> object:
+        from axon.provenance import ScopeRefused
+
+        try:
+            return super().invoke(ctx)
+        except ScopeRefused as refusal:
+            typer.echo(refusal.format_message(), err=True)
+            raise typer.Exit(2) from None
+
+
 app = typer.Typer(
     name="axon",
-    cls=StoreErrorGroup,
+    cls=_ScopeGroup,
     help="AXON — same context, any AI coding agent.",
     no_args_is_help=True,
     add_completion=False,
@@ -81,6 +95,10 @@ def install_hooks_cmd(
         else:
             installed = install_hooks(path)
             typer.echo(f"installed: {', '.join(installed) or 'none'}")
+            typer.echo(
+                "note: these hooks carry no partition and refuse every capture until: "
+                "axon hooks install --apply --partition <client|employer|personal>"
+            )
     except GitAnchorError as exc:
         typer.echo(f"Not a git repository: {path} ({exc})", err=True)
         raise typer.Exit(1) from exc
@@ -141,6 +159,10 @@ def init(
         raise typer.Exit(1) from exc
     ensure_axon_gitignored(repo_path)
     typer.echo(f"hooks installed: {', '.join(installed) or 'none'}")
+    typer.echo(
+        "note: these hooks carry no partition and refuse every capture until: "
+        "axon hooks install --apply --partition <client|employer|personal>"
+    )
     try:
         load_identity()
     except IdentityMissingError:

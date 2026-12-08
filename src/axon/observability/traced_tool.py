@@ -337,6 +337,25 @@ def traced_tool(
                     )
                     raise exc
 
+            if risk in ("write", "destructive"):
+                from axon.provenance import ScopeRefused, require_scope
+
+                # before any store opens: no scope, no write, and no row for the refusal
+                try:
+                    require_scope()
+                except ScopeRefused as refused:
+                    recorder.append_stage(
+                        "error",
+                        payload={
+                            "ok": False,
+                            "latency_ms": 0,
+                            "error_type": "ScopeRefused",
+                            "error_msg": str(refused)[:200],
+                            "reason_code": refused.code,
+                        },
+                    )
+                    raise
+
             token = _CURRENT_RECORDER.set(recorder)
             start = time.perf_counter()
             try:
@@ -354,7 +373,11 @@ def traced_tool(
                         "error_msg": str(exc)[:200],
                     },
                 )
-                await _record_tool_failure(tool_name=tool_name, ctx=ctx_str, exc=exc)
+                from axon.provenance import ScopeRefused
+
+                # a refusal of the partition or the origin writes no row, not even this one
+                if not isinstance(exc, ScopeRefused):
+                    await _record_tool_failure(tool_name=tool_name, ctx=ctx_str, exc=exc)
                 raise
             else:
                 latency_ms = int((time.perf_counter() - start) * 1000)

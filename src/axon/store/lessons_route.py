@@ -13,6 +13,7 @@ from uuid import UUID
 
 from axon.identity import require_identity
 from axon.models.lesson import LessonRecord
+from axon.provenance import require_scope
 from axon.store.lessons import LessonHandle, LessonStore, resolve_lessons_dsn
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ class RoutedLessons:
 
     def __init__(self, store: Store) -> None:
         self._store = store
+        self._legacy_ready = False
 
     async def _target(self) -> LessonStore:
         # The route comes first: guessing it would write a lesson where the other
@@ -31,14 +33,18 @@ class RoutedLessons:
         await self._store.ready()
         if self._store.lessons_location == "identity":
             return LessonStore(dsn=self._store.dsn)
-        return LessonStore(dsn=resolve_lessons_dsn())
+        target = LessonStore(dsn=resolve_lessons_dsn())
+        if not self._legacy_ready:
+            # the legacy database has no runner: its part of 0013 comes from init
+            await target.init()
+            self._legacy_ready = True
+        return target
 
     async def init(self) -> None:
-        target = await self._target()
-        if self._store.lessons_location != "identity":
-            await target.init()
+        await self._target()
 
     async def insert(self, lesson: LessonRecord) -> UUID:
+        require_scope()
         require_identity(record=False)
         return await (await self._target()).insert(lesson)
 
@@ -49,6 +55,7 @@ class RoutedLessons:
         return await (await self._target()).get_by_source(source)
 
     async def update(self, lesson: LessonRecord) -> None:
+        require_scope()
         require_identity(record=False)
         await (await self._target()).update(lesson)
 

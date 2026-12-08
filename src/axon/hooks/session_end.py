@@ -72,8 +72,12 @@ def run_session_end(transcript_path: str, cwd: str) -> None:
     except Exception as exc:  # a hook must never interrupt the agent
         print(f"[axon] session-hook: unreadable transcript: {exc}", file=sys.stderr)
         return
+    from axon import provenance
+
     for name, step in STEPS:
         try:
             step(transcript_path, cwd)
+        except provenance.ScopeRefused as refusal:  # nothing of this step was stored
+            provenance.report_hook_refusal(refusal, kind="session_hook", where=cwd)
         except Exception as exc:  # a hook must never interrupt the agent
             print(f"[axon] session-hook: {name} failed: {exc}", file=sys.stderr)

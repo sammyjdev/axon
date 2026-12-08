@@ -219,7 +219,7 @@ def test_each_driver_skips_under_tree(
     monkeypatch.setenv("AXON_PG_URL", "postgresql://x:x@127.0.0.1:1/none")
     event = "git_commit"
     if driver == "git block":
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         signal_commit(repo)
     else:
         if driver == "axon-post-merge":

@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from axon import provenance
 from axon.cli import pb
 from axon.cli.pb import app
 from axon.memory.digest import digest_turns
@@ -116,6 +117,8 @@ def _plant_spooled_session(data_root: Path) -> None:
                 "summary": _SPOOLED_SUMMARY,
                 "raw_turns": 9,
                 "created_at": _SPOOLED_CREATED_AT,
+                # spooled under this partition, with a declared origin (Fase 3)
+                "scope": provenance.scope_payload(provenance.require_scope()),
             }
         ),
         encoding="utf-8",

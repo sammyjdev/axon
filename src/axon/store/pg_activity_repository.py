@@ -17,6 +17,7 @@ from axon.activity.models import (
     SourceCursor,
 )
 from axon.identity import require_identity
+from axon.provenance import check_project, register_session, require_scope, stamp
 from axon.store.pg_migrations import PG_MIGRATIONS_DIR, apply_pg_migrations
 from axon.store.protocols import ActivitySize
 
@@ -31,6 +32,27 @@ async def _init_conn(conn: asyncpg.Connection) -> None:
 
 
 _RELATIONS = ("context-delivered", "record-supported", "produced")
+
+_EVENT_INSERT = """
+    INSERT INTO activity_events (
+        event_id, schema_version, harness, source_id, session_id,
+        turn_id, call_id, parent_session_id, occurred_at, ingested_at,
+        kind, content, outcome, coverage, redactions,
+            identity_partition, origin_agent, origin_session, origin_commit, source_session
+    ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+        $16, $17, $18, $19, $20
+    )
+"""
+
+
+def _event_row(event: ActivityEvent, stamped: tuple) -> tuple:
+    return (
+        event.event_id, event.schema_version, event.harness, event.source_id,
+        event.session_id, event.turn_id, event.call_id, event.parent_session_id,
+        event.occurred_at, event.ingested_at, event.kind, event.content, event.outcome,
+        event.coverage, event.redactions, *stamped,
+    )
 
 
 class PostgresActivityRepository:
@@ -66,15 +88,19 @@ class PostgresActivityRepository:
             self._pool = None
 
     async def upsert_session(self, session: ActivitySession) -> None:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, session.project)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             await con.execute(
                 """
                 INSERT INTO activity_sessions (
                     session_id, harness, source_id, project, workspace,
-                    parent_session_id, status, coverage
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    parent_session_id, status, coverage,
+                    identity_partition, origin_agent, origin_session, origin_commit, source_session
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 ON CONFLICT (harness, source_id) DO UPDATE SET
                     status=EXCLUDED.status,
                     coverage=EXCLUDED.coverage,
@@ -88,38 +114,18 @@ class PostgresActivityRepository:
                 session.parent_session_id,
                 session.status,
                 session.coverage,
+                *stamp(scope, source_session=session.session_id),
             )
 
     async def upsert_event(self, event: ActivityEvent) -> None:
+        scope = require_scope()
         require_identity(record=False)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             await con.execute(
-                """
-                INSERT INTO activity_events (
-                    event_id, schema_version, harness, source_id, session_id,
-                    turn_id, call_id, parent_session_id, occurred_at, ingested_at,
-                    kind, content, outcome, coverage, redactions
-                ) VALUES (
-                    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
-                )
-                ON CONFLICT (harness, source_id) DO NOTHING
-                """,
-                event.event_id,
-                event.schema_version,
-                event.harness,
-                event.source_id,
-                event.session_id,
-                event.turn_id,
-                event.call_id,
-                event.parent_session_id,
-                event.occurred_at,
-                event.ingested_at,
-                event.kind,
-                event.content,
-                event.outcome,
-                event.coverage,
-                event.redactions,
+                _EVENT_INSERT + " ON CONFLICT (harness, source_id) DO NOTHING",
+                *_event_row(event, stamp(scope, source_session=event.session_id)),
             )
 
     async def get_cursor(self, *, harness: str, source_id: str) -> SourceCursor | None:
@@ -143,36 +149,15 @@ class PostgresActivityRepository:
     async def replay_spooled_event(
         self, event: ActivityEvent, cursor: SourceCursor, *, byte_offset: int
     ) -> None:
+        scope = require_scope()
         require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             async with con.transaction():
+                await register_session(con, scope)
                 await con.execute(
-                    """
-                    INSERT INTO activity_events (
-                        event_id, schema_version, harness, source_id, session_id,
-                        turn_id, call_id, parent_session_id, occurred_at, ingested_at,
-                        kind, content, outcome, coverage, redactions
-                    ) VALUES (
-                        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
-                    )
-                    ON CONFLICT (harness, source_id) DO NOTHING
-                    """,
-                    event.event_id,
-                    event.schema_version,
-                    event.harness,
-                    event.source_id,
-                    event.session_id,
-                    event.turn_id,
-                    event.call_id,
-                    event.parent_session_id,
-                    event.occurred_at,
-                    event.ingested_at,
-                    event.kind,
-                    event.content,
-                    event.outcome,
-                    event.coverage,
-                    event.redactions,
+                    _EVENT_INSERT + " ON CONFLICT (harness, source_id) DO NOTHING",
+                    *_event_row(event, stamp(scope, source_session=event.session_id)),
                 )
                 await con.execute(
                     """
@@ -199,17 +184,21 @@ class PostgresActivityRepository:
         event_id: str | None,
         relation: str,
     ) -> int:
+        scope = require_scope()
         require_identity(record=False)
         if relation not in _RELATIONS:
             raise ValueError(f"relation MUST be one of {_RELATIONS}, got: {relation}")
 
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             row = await con.fetchrow(
                 """
                 INSERT INTO activity_evidence_links (
-                    target_type, target_id, session_id, turn_id, event_id, relation, created_at
-                ) VALUES ($1, $2, $3, $4, $5, $6, now())
+                    target_type, target_id, session_id, turn_id, event_id, relation,
+                    created_at,
+                    identity_partition, origin_agent, origin_session, origin_commit, source_session
+                ) VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8, $9, $10, $11)
                 RETURNING id
                 """,
                 target_type,
@@ -218,6 +207,7 @@ class PostgresActivityRepository:
                 turn_id,
                 event_id,
                 relation,
+                *stamp(scope, source_session=session_id),
             )
             return row["id"]
 
@@ -301,16 +291,20 @@ class PostgresActivityRepository:
         """Store one source's new sessions and events and advance its cursor,
         all or nothing, without a spool file per event. Returns how many events
         were new."""
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, *(s.project for s in sessions))
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             async with con.transaction():
+                await register_session(con, scope)
                 await con.executemany(
                     """
                     INSERT INTO activity_sessions (
                         session_id, harness, source_id, project, workspace,
-                        parent_session_id, status, coverage
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                        parent_session_id, status, coverage,
+    identity_partition, origin_agent, origin_session, origin_commit, source_session
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                     ON CONFLICT (session_id) DO UPDATE SET
                         coverage=EXCLUDED.coverage,
                         updated_at=now()
@@ -319,6 +313,7 @@ class PostgresActivityRepository:
                         (
                             s.session_id, s.harness, s.source_id, s.project,
                             s.workspace, s.parent_session_id, s.status, s.coverage,
+                            *stamp(scope, source_session=s.session_id),
                         )
                         for s in sessions
                     ],
@@ -331,25 +326,8 @@ class PostgresActivityRepository:
                     source_ids,
                 )
                 await con.executemany(
-                    """
-                    INSERT INTO activity_events (
-                        event_id, schema_version, harness, source_id, session_id,
-                        turn_id, call_id, parent_session_id, occurred_at, ingested_at,
-                        kind, content, outcome, coverage, redactions
-                    ) VALUES (
-                        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
-                    )
-                    ON CONFLICT DO NOTHING
-                    """,
-                    [
-                        (
-                            e.event_id, e.schema_version, e.harness, e.source_id,
-                            e.session_id, e.turn_id, e.call_id, e.parent_session_id,
-                            e.occurred_at, e.ingested_at, e.kind, e.content,
-                            e.outcome, e.coverage, e.redactions,
-                        )
-                        for e in events
-                    ],
+                    _EVENT_INSERT + " ON CONFLICT DO NOTHING",
+                    [_event_row(e, stamp(scope, source_session=e.session_id)) for e in events],
                 )
                 await con.execute(
                     """
@@ -475,15 +453,18 @@ class PostgresActivityRepository:
         self, *, commit: str, session_id: str, event_id: str | None
     ) -> bool:
         """Link a commit to the session that produced it; False when already linked."""
+        scope = require_scope()
         require_identity(record=False)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             row = await con.fetchrow(
                 """
                 INSERT INTO activity_evidence_links (
-                    target_type, target_id, session_id, event_id, relation, created_at
+                    target_type, target_id, session_id, event_id, relation, created_at,
+                    identity_partition, origin_agent, origin_session, origin_commit, source_session
                 )
-                SELECT 'commit', $1, $2, $3, 'produced', now()
+                SELECT 'commit', $1, $2, $3, 'produced', now(), $4, $5, $6, $7, $8
                 WHERE NOT EXISTS (
                     SELECT 1 FROM activity_evidence_links
                     WHERE target_type = 'commit' AND session_id = $2 AND relation = 'produced'
@@ -494,6 +475,7 @@ class PostgresActivityRepository:
                 commit,
                 session_id,
                 event_id,
+                *stamp(scope, source_session=session_id, commit=commit),
             )
         return row is not None
 

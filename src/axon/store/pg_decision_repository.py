@@ -18,6 +18,7 @@ import asyncpg
 
 from axon.core.decision import Decision
 from axon.identity import require_identity
+from axon.provenance import check_project, register_session, require_scope, stamp
 from axon.store.pg_migrations import apply_pg_migrations
 from axon.store.session_store import ADR
 
@@ -83,19 +84,25 @@ class PostgresDecisionRepository:
             await apply_pg_migrations(con)
 
     async def save_decision(self, decision: Decision) -> None:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, decision.repo)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
+            # an update keeps the row's first origin: the origin columns are never SET
             await con.execute(
                 """
-                INSERT INTO decisions (id, frontmatter, body, vault_path, created_at)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO decisions
+                    (id, frontmatter, body, vault_path, created_at,
+                    identity_partition, origin_agent, origin_session, origin_commit, source_session)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 ON CONFLICT (id) DO UPDATE SET
                     frontmatter=excluded.frontmatter, body=excluded.body,
                     vault_path=excluded.vault_path, created_at=excluded.created_at
                 """,
                 decision.id, decision.model_dump(mode="json"), decision.summary,
-                None, decision.timestamp,
+                None, decision.timestamp, *stamp(scope, commit=decision.git_hash),
             )
 
     async def find_decisions_by_symbol(self, symbol_id: str) -> list[Decision]:
@@ -243,32 +250,41 @@ class PostgresDecisionRepository:
         first. Writers take a transaction-scoped advisory lock instead; an id
         already taken by then is swapped for the next free one, never overwritten.
         """
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, decision.repo)
         pool = await self._ensure_pool()
         async with pool.acquire() as con, con.transaction():
             await con.execute("SELECT pg_advisory_xact_lock($1)", _DECISION_ID_LOCK)
+            await register_session(con, scope)
             if await con.fetchval("SELECT 1 FROM decisions WHERE id = $1", decision.id):
                 decision = decision.model_copy(update={"id": await _next_id(con)})
             await con.execute(
-                "INSERT INTO decisions (id, frontmatter, body, vault_path, created_at)"
-                " VALUES ($1, $2, $3, $4, $5)",
+                "INSERT INTO decisions"
+                " (id, frontmatter, body, vault_path, created_at,"
+                " identity_partition, origin_agent, origin_session, origin_commit, source_session)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
                 decision.id, decision.model_dump(mode="json"), decision.summary,
-                None, decision.timestamp,
+                None, decision.timestamp, *stamp(scope, commit=decision.git_hash),
             )
         return decision
 
     async def save_adr_inner(self, adr: ADR) -> int:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, adr.project)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
+            await register_session(con, scope)
             new_id = await con.fetchval(
                 "INSERT INTO adr"
-                " (project, title, context, decision, rationale, created_at, provenance)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7)"
+                " (project, title, context, decision, rationale, created_at, provenance,"
+                " identity_partition, origin_agent, origin_session, origin_commit, source_session)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
                 " ON CONFLICT (project, title, created_at) DO NOTHING"
                 " RETURNING id",
                 adr.project, adr.title, adr.context, adr.decision, adr.rationale,
-                adr.created_at, adr.provenance,
+                adr.created_at, adr.provenance, *stamp(scope),
             )
             if new_id is None:
                 # Row already existed - fetch its id.

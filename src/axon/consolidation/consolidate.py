@@ -18,6 +18,7 @@ import asyncpg
 
 from axon.consolidation.db import consolidation_transaction, init_connection
 from axon.identity import IdentityMissingError, require_identity, resolve_gates
+from axon.provenance import ScopeRefused, require_scope
 
 RULE = "rule:exact-dup-v1"
 FP_SQL = "consolidation.fingerprint(frontmatter, body, vault_path, created_at)"
@@ -101,6 +102,14 @@ def set_hash(rows: list[tuple[str, str]]) -> str:
     return _sha("\n".join(f"{i}:{fp}" for i, fp in sorted(rows)))
 
 
+def gate_scope() -> None:
+    """The process's partition and declared origin (Fase 3), before the identity."""
+    try:
+        require_scope()
+    except ScopeRefused as refusal:
+        raise Refusal(refusal.code) from None
+
+
 def gate_identity() -> None:
     try:
         require_identity(record=False)
@@ -159,6 +168,7 @@ async def propose(dsn: str, partition: str) -> ProposeResult:
     """Group the partition by the rule and write acts, when its watermark changed."""
     if not partition.strip():
         raise Refusal("partition_unknown")
+    gate_scope()
     gate_identity()
     gate_partition(partition)
     return await _propose(dsn, partition)
@@ -196,10 +206,10 @@ async def _propose(dsn: str, partition: str) -> ProposeResult:
                     continue
                 known.add(key)
                 act_id = await con.fetchval(
-                    "INSERT INTO consolidation.act"
-                    " (partition, decider, group_key, source_set_hash, watermark)"
-                    " VALUES ($1, $2, $3, $4, $5) RETURNING id",
-                    partition, RULE, group.key, key, watermark)
+                    "INSERT INTO consolidation.act (partition, decider, group_key,"
+                    " source_set_hash, watermark, identity_partition)"
+                    " VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+                    partition, RULE, group.key, key, watermark, require_scope().partition)
                 await con.executemany(
                     "INSERT INTO consolidation.act_source"
                     " (act_id, source_id, fingerprint, repo, status, ts, git_hash)"
@@ -228,6 +238,7 @@ async def approve(dsn: str, act_id: int, by: str) -> None:
     """A person marks a ``proposed`` act as safe; the event records the name and time."""
     if not by.strip():
         raise Refusal("name_missing")
+    gate_scope()
     gate_identity()
     con = await connect(dsn)
     try:
@@ -275,6 +286,7 @@ async def apply(
 ) -> int:
     """Write the merged item (ids only) and the event ``applied`` in one transaction.
     Returns the merged item id."""
+    gate_scope()
     gate_identity()
     return await _apply(dsn, act_id, _after_merged_item)
 
@@ -333,6 +345,7 @@ async def undo(dsn: str, act_id: int, by: str) -> None:
     """Write the event ``undone``. Nothing is erased."""
     if not by.strip():
         raise Refusal("name_missing")
+    gate_scope()
     gate_identity()
     con = await connect(dsn)
     try:

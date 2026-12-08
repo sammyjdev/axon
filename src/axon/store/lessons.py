@@ -24,14 +24,21 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import UUID
 
 import asyncpg
 
 from axon.identity import require_identity
 from axon.models.lesson import LessonRecord
+from axon.provenance import register_session, require_scope, stamp
 
 logger = logging.getLogger(__name__)
+
+#: The part of migration 0013 the legacy lessons database gets; it has no runner.
+LEGACY_0013 = Path(__file__).parent / "migrations" / "legacy_lessons_0013.sql"
+#: Serializes `LessonStore.init` on one database ("axonles1").
+_INIT_LOCK = 0x61786F6E6C657331
 
 
 @dataclass(frozen=True)
@@ -136,36 +143,47 @@ class LessonStore:
         self._dsn = dsn
 
     async def init(self) -> None:
-        """Create the table and add the delivery counters if they are missing."""
+        """Create the table, add the delivery counters if they are missing, and the
+        partition, the origin and their guard of migration 0013 (Fase 3)."""
         con = await asyncpg.connect(self._dsn)
         try:
-            await con.execute(_DDL)
-            # CREATE TABLE IF NOT EXISTS is a no-op on a table that already exists, so the
-            # DDL above never reaches a deployment that predates these columns. Additive and
-            # idempotent: the counters start at 0, which is the truth for every row written
-            # before delivery was recorded.
-            await con.execute(
-                f"ALTER TABLE {TABLE} "
-                "ADD COLUMN IF NOT EXISTS retrieved_count integer NOT NULL DEFAULT 0"
-            )
-            await con.execute(
-                f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS last_retrieved_at timestamptz"
-            )
+            async with con.transaction():
+                # one init at a time: CREATE OR REPLACE of a function is not concurrent-safe
+                await con.execute("SELECT pg_advisory_xact_lock($1)", _INIT_LOCK)
+                await con.execute(_DDL)
+                # CREATE TABLE IF NOT EXISTS is a no-op on a table that already exists, so
+                # the DDL above never reaches a deployment that predates these columns.
+                # Additive and idempotent: the counters start at 0, which is the truth for
+                # every row written before delivery was recorded.
+                await con.execute(
+                    f"ALTER TABLE {TABLE} "
+                    "ADD COLUMN IF NOT EXISTS retrieved_count integer NOT NULL DEFAULT 0"
+                )
+                await con.execute(
+                    f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS last_retrieved_at timestamptz"
+                )
+                await con.execute(LEGACY_0013.read_text(encoding="utf-8"))
         finally:
             await con.close()
 
     async def insert(self, lesson: LessonRecord) -> UUID:
-        """Store ``lesson`` and return its id."""
+        """Store ``lesson`` and return its id, stamped with the process's partition and
+        declared origin."""
+        scope = require_scope()
         require_identity(record=False)
         con = await self._connect()
         try:
-            await con.execute(
-                "INSERT INTO lessons"
-                " (id, kind, triggers, mistake, tell, fix, source, created_at)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-                lesson.id, lesson.kind, lesson.triggers, lesson.mistake, lesson.tell,
-                lesson.fix, lesson.source, lesson.created_at,
-            )
+            async with con.transaction():
+                await register_session(con, scope)
+                await con.execute(
+                    "INSERT INTO lessons"
+                    " (id, kind, triggers, mistake, tell, fix, source, created_at,"
+                    " identity_partition, origin_agent, origin_session, origin_commit,"
+                    " source_session)"
+                    " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                    lesson.id, lesson.kind, lesson.triggers, lesson.mistake, lesson.tell,
+                    lesson.fix, lesson.source, lesson.created_at, *stamp(scope),
+                )
         finally:
             await con.close()
         return lesson.id
@@ -205,8 +223,10 @@ class LessonStore:
         """Overwrite the content of the row at ``lesson.id``.
 
         ``id`` and ``created_at`` are not among the SET columns: an update
-        corrects an existing entry, it does not mint a new one.
+        corrects an existing entry, it does not mint a new one. Nor are the partition
+        and the origin: the row keeps the ones it was first stored with.
         """
+        require_scope()
         require_identity(record=False)
         con = await self._connect()
         try:

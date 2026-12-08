@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 import typer
 
 from axon import identity as capture_identity
+from axon import provenance
 from axon.cli.store_errors import StoreErrorGroup
 from axon.config.runtime import load_runtime_config, work_projects
 from axon.context.registry import VALID_CONTEXTS
@@ -315,12 +316,18 @@ def _usage_error(message: str) -> NoReturn:
 
 
 def require_identity_or_exit() -> None:
-    """The CLI write commands call this before anything else."""
+    """The CLI write commands call this before anything else: the identity (exit 1),
+    then the partition and the declared origin (Fase 3, exit 2)."""
     try:
         capture_identity.require_identity()
     except IdentityMissingError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
+    try:
+        provenance.require_scope()
+    except provenance.ScopeRefused as refusal:
+        typer.echo(refusal.format_message(), err=True)
+        raise typer.Exit(2) from None
 
 
 def _refuse_under_tree(command: str) -> None:
@@ -347,7 +354,13 @@ def _refuse_under_tree(command: str) -> None:
 
 
 def _hook_refused(cwd: str | None = None) -> bool:
-    """True after reporting a refusal: a hook says it once and exits 0."""
+    """True after reporting a refusal: a hook says it once and exits 0. The partition
+    and the declared origin come first (Fase 3): a hook without them refuses visibly."""
+    try:
+        provenance.require_scope()
+    except provenance.ScopeRefused as refusal:
+        provenance.report_hook_refusal(refusal, kind="session_hook", where=cwd)
+        return True
     try:
         capture_identity.require_identity(where=cwd)
     except IdentityMissingError as exc:
@@ -910,7 +923,8 @@ async def _save_session_memory_with_spool(
         await store.save_session_memory(mem)
         if success_msg:
             typer.echo(success_msg)
-    except IdentityMissingError:
+    except (IdentityMissingError, provenance.ScopeRefused):
+        # a refused write never comes back through the spool
         raise
     except Exception as exc:
         typer.echo(f"[axon] store save falhou ({exc}); gravando spool.", err=True)
@@ -923,6 +937,10 @@ async def _save_session_memory_with_spool(
                 "summary": mem.summary,
                 "raw_turns": mem.raw_turns,
                 "created_at": mem.created_at.isoformat(),
+                # the drain stores it with this partition and origin, or quarantines it
+                "scope": provenance.scope_payload(
+                    provenance.require_scope(project=mem.project)
+                ),
             }
             if mem.session_id is not None:
                 payload["session_id"] = mem.session_id
@@ -1188,6 +1206,7 @@ def _save_compact_summary(*, project: str, summary: str) -> None:
 @app.command("compact-hook")
 def compact_hook() -> None:
     """PostCompact hook: persist the harness's own compact summary (stdin payload)."""
+    provenance.set_process_kind("session-hook")
     from axon.core.repo_identity import repo_identity
     from axon.memory.transcript import last_compact_summary
     from axon.store.session_id import current_hook_session_id, normalize_session_id
@@ -1224,6 +1243,8 @@ def compact_hook() -> None:
         finally:
             current_hook_session_id.reset(token)
         typer.echo(f"[axon] Compact summary salvo: {project}", err=True)
+    except provenance.ScopeRefused as refusal:  # e.g. a work project outside employer
+        provenance.report_hook_refusal(refusal, kind="session_hook", where=cwd)
     except Exception as exc:  # a hook must never interrupt the agent
         typer.echo(f"[axon] compact-hook: {exc}", err=True)
 
@@ -1236,6 +1257,7 @@ def session_hook() -> None:
     package, is covered by the suite, and carries no venv path in a shebang -
     renaming a venv once silently killed the hooks in thirteen repos.
     """
+    provenance.set_process_kind("session-hook")
     if os.environ.get("AXON_SESSION_HOOK_SKIP", "").lower() in ("1", "true", "yes", "on"):
         # Closeout F4: a forge lane marks its headless `codex exec` so its
         # SessionEnd does not land in the operator's session history.
@@ -1280,6 +1302,13 @@ def hooks_install(
         str | None,
         typer.Option("--path", help="Repo path (default: cwd)."),
     ] = None,
+    partition: Annotated[
+        str | None,
+        typer.Option(
+            "--partition",
+            help="The identity partition the hooks write in: client, employer or personal.",
+        ),
+    ] = None,
 ) -> None:
     """Install AXON git hooks (dec-113).
 
@@ -1287,6 +1316,10 @@ def hooks_install(
     none / custom) and emits an integration plan. ``--apply`` is
     required to mutate anything. Refuses to run with ``--apply`` in a
     non-interactive environment.
+
+    ``--partition`` is written into the hook block, the one place the hook's process
+    gets it from (Fase 3). ``--apply`` needs it, and a repository of ``work_projects``
+    takes only ``employer``.
     """
     from axon.hooks.husky_integration import dry_run_message as husky_msg
     from axon.hooks.precommit_integration import (
@@ -1312,6 +1345,18 @@ def hooks_install(
             err=True,
         )
         raise typer.Exit(1)
+
+    if partition is not None:
+        from axon.core.repo_identity import repo_identity
+
+        # before any file: no value is assumed, and a work project is employer's (Fase 3)
+        try:
+            provenance.check_project(
+                provenance.check_partition(partition), repo_identity(repo_root)
+            )
+        except provenance.ScopeRefused as refusal:
+            typer.echo(refusal.format_message(), err=True)
+            raise typer.Exit(2) from None
 
     toolchain = detect(repo_root)
 
@@ -1372,7 +1417,9 @@ def hooks_install(
     if apply:
         from axon.hooks.git_installer import install_hooks
 
-        installed = install_hooks(repo_root)
+        # the block is where the hook's process gets its partition: none, no install
+        provenance.check_partition(partition)
+        installed = install_hooks(repo_root, partition=partition)
         typer.echo(f"[axon] Installed: {', '.join(installed) or '(none new)'}")
     else:
         typer.echo("Run again with --apply to write to .git/hooks/.")
@@ -1633,6 +1680,7 @@ def activity_import(
     Takes bare events or `activity export` envelopes. A session under the
     restricted tree is skipped whole; see `import_skip_reason`.
     """
+    provenance.set_process_kind("importer")
     require_identity_or_exit()
     if harness not in ("claude-code", "codex", "agy"):
         raise typer.BadParameter("harness must be claude-code, codex, or agy")
@@ -1773,6 +1821,7 @@ def activity_backfill(
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Count only, write nothing")] = False,
 ) -> None:
     """Import every transcript (subagents included); safe to run again."""
+    provenance.set_process_kind("importer")
     if not dry_run:
         require_identity_or_exit()
     from axon.activity.importer import ImportResult, import_transcript

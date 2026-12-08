@@ -32,14 +32,20 @@ _BEGIN = "# >>> AXON git hook >>>"
 _END = "# <<< AXON git hook <<<"
 
 
-def _block(event: str) -> str:
+def _block(event: str, partition: str | None = None) -> str:
     # Bake in the interpreter that has `axon` installed (typically the pipx
     # venv). `command -v python` is unreliable on machines where the system
     # `python`/`python3` is a different env without the axon package.
     py = shlex.quote(sys.executable)
+    # The hook's partition comes from this block only, for the hook's own process: the
+    # assignment prefixes the command, and an empty one hides a value the shell
+    # exported, so a block without a partition refuses visibly (Fase 3). Its own line,
+    # so the line with `-m axon.hooks.git_event` still starts with the interpreter.
+    value = shlex.quote(partition) if partition else ""
     return (
         f"{_BEGIN}\n"
         "# managed by `axon install-hooks` — failure never blocks git\n"
+        f"AXON_PARTITION={value} \\\n"
         f"{py} -m axon.hooks.git_event {event} || true\n"
         f"{_END}\n"
     )
@@ -91,8 +97,11 @@ def _strip_block(text: str) -> str:
     return body + "\n" if body else ""
 
 
-def install_hooks(repo_path: Path | str = ".") -> list[str]:
+def install_hooks(repo_path: Path | str = ".", *, partition: str | None = None) -> list[str]:
     """Install AXON git hooks. Idempotent — already-installed hooks are skipped.
+
+    `partition` is written into the block: the hook's process gets it from there alone.
+    Without one the hooks refuse every capture (`partition_missing`).
 
     Returns the hook names that were newly installed.
     """
@@ -100,7 +109,7 @@ def install_hooks(repo_path: Path | str = ".") -> list[str]:
     installed: list[str] = []
     for hook_name, event in HOOKS.items():
         target = hooks_dir / hook_name
-        desired_block = _block(event)
+        desired_block = _block(event, partition)
         if target.exists():
             existing = target.read_text(encoding="utf-8")
             if _BEGIN in existing:

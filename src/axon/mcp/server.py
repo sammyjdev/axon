@@ -291,7 +291,9 @@ _DECISION_AGENTS = {"claude-code", "codex", "cursor", "manual"}
 
 
 def _detect_agent(explicit: str | None = None) -> str:
-    """Resolve the calling agent: explicit value, AXON_AGENT env, else 'unknown'."""
+    """The harness label a session or a draft decision records: explicit value,
+    AXON_AGENT env, else 'unknown'. It never decides the origin: every item is stamped
+    with the process's own AXON_AGENT (axon.provenance), whatever this returns."""
     return explicit or os.environ.get("AXON_AGENT") or "unknown"
 
 
@@ -742,6 +744,9 @@ async def axon_health() -> str:
 
 
 def main() -> None:
+    from axon.provenance import set_process_kind
+
+    set_process_kind("serve")
     load_session_root()
     mcp.run()
 

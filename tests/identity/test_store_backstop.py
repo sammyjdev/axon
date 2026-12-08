@@ -70,7 +70,9 @@ _SQL_WRITE = re.compile(
     re.IGNORECASE,
 )
 _BULK_CALLS = {"copy_records_to_table", "copy_to_table", "executemany"}
-_ALLOWLIST = {"LessonStore._record_retrieval", "apply_pg_migrations"}
+#: `register_session` writes the process's own row of `provenance.process_session`; every
+#: caller has passed `require_scope` and `require_identity` first (Fase 3).
+_ALLOWLIST = {"LessonStore._record_retrieval", "apply_pg_migrations", "register_session"}
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
@@ -129,13 +131,22 @@ def _writes_sql(function, constants: dict[str, str]) -> bool:
     return bulk or bool(_SQL_WRITE.search(" ".join(pieces)))
 
 
+def _call_name(statement: ast.stmt) -> str:
+    value = statement.value if isinstance(statement, (ast.Expr, ast.Assign)) else None
+    if not isinstance(value, ast.Call):
+        return ""
+    func = value.func
+    return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+
+
 def _guarded(function) -> bool:
+    """`require_identity` first, or (Fase 3) `require_scope` and then `require_identity`."""
     body = _body(function)
-    if not body or not isinstance(body[0], ast.Expr) or not isinstance(body[0].value, ast.Call):
-        return False
-    func = body[0].value.func
-    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-    return name == "require_identity"
+    names = [_call_name(statement) for statement in body[:2]]
+    return bool(names) and (
+        names[0] == "require_identity"
+        or (names[0] == "require_scope" and names[1:] == ["require_identity"])
+    )
 
 
 def _scan(source: str) -> list[tuple[str, bool]]:
