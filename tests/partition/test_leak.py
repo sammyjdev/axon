@@ -423,8 +423,11 @@ def _cli_reads(partition: str, out: Outputs, tmp_vault: Path, monkeypatch) -> No
     duplicates = runner.invoke(app, ["session", "duplicates"])
     assert duplicates.exit_code == 0, duplicates.output
     out.aggregates["cli.session duplicates"] = (found(duplicates.output), set())
-    tmp_vault.mkdir(parents=True)
+    from axon.obsidian.discovery import clear_cache
+
+    (tmp_vault / ".obsidian").mkdir(parents=True)
     monkeypatch.setenv("AXON_VAULT", str(tmp_vault))
+    clear_cache()
     exported = runner.invoke(app, ["export", "architecture", "--repo", PROJECT])
     assert exported.exit_code == 0, exported.output
     written = Path(exported.output.split("exported architecture doc:", 1)[1].strip())

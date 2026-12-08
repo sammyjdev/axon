@@ -1927,6 +1927,7 @@ def why(
     from axon.store import open_store
 
     async def _run() -> str:
+        provenance.read_partition()  # fail closed before git is asked anything
         async with open_store("default") as opened:
             await opened.ready()
             return await explain(opened.activity, opened.sessions, target, cwd=Path.cwd())
