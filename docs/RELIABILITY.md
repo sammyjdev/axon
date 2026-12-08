@@ -1,0 +1,43 @@
+# AXON reliability map
+
+Status: current, 2026-12-07. It answers three questions: what already works, what is still missing, and how each piece is tested. It also defines what "reliable enough" means for AXON, as five gates, and the phases that lead to them. The decisions it rests on are in [dec-139](decisions/dec-139-search-and-context-decision-base.md).
+
+Read every number with its condition. Most of them come from local proofs of concept (PoC) on invented data, whose code is **not on `master`**: they show a direction, not a property of the released product.
+
+## Pieces
+
+| Piece | Works today | Missing | How it is tested |
+| --- | --- | --- | --- |
+| Capture without a model (no LLM on the write path) | writes and reads back; the write policy refuses a write when no session root is declared | per-item governance and origin on every write | an adversarial set of poisoned items (planned) |
+| Identity and partition, closed by default | design only | slice 4 in the product | leak tests between partitions (planned) |
+| Lexical search (V1: full text per type, fused by RRF) | 17/40 in the top 5 at 100k items, Portuguese 9/20 (PoC on invented data, 2026-12-08, after the content-key tie-break; two loads gave the same top 5 in 95 of 95 questions). Earlier figures, measured before that tie-break: 24/40 on the first question set and 20/40 at 100k items (PoC on invented data, 2026-12-07); the 20/40 was inflated by the id format of the test base, whose correct items had ids that sorted before the distractors and so won every tie | Portuguese questions are weak: 9 of 20 at 100k items (same PoC, 2026-12-08). Before phase 0, ties were broken by id, and lesson ids are random, so the top 5 changed between two loads of the same base: 8 of 95 lists (same PoC, 100k items, 2026-12-07) | two loads of the same base give the same top 5 (phase 0: 95 of 95, 2026-12-08) |
+| Context package (V2: `get_context(task, budget)` on the V1 ranking) | 32/43 at a 4,000-token budget; +28 of 100 tasks answered when added to an agent host's native memory (PoC on invented data, 2026-12-07) | when added to the native memory, it adds 61% more tokens (same PoC, same date) | margin and token count in the PoC harness |
+| Validity and conflict, I-01 (an outdated item delivered as current) | - | 15 to 21 false items in 100 tasks (PoC on invented data, 2026-12-07) | the complement test again: false items no higher than the native memory alone |
+| Consolidation, I-03 (merge, replace and expire memories) | PoC: 22 of 22 criteria, 48 tests (local branch, invented data, 2026-12-07) | bring it into the product | the same 22 criteria in this repository |
+| Abstention, I-04 (answer nothing when nothing fits) | - | measured on the development questions only | questions with no stored answer |
+| CI | the 9 jobs of the `ci` workflow | red on `master` from 2026-12-04 until phase 0, caused by an upstream dependency release; phase 0 excludes that release | the 9 jobs green on `master` |
+| Operation | backups of the host run | AXON and Postgres on a self-hosted server: the HTTP service and a memory budget | after a memory measurement of that server |
+
+## "Reliable enough": five gates
+
+1. CI is green, and search is deterministic: two loads of the same base give the same result.
+2. The complement test passes: AXON added to the native memory answers at least 10 more of 100 tasks than the native memory alone, with no more false items than it; target: at most 10 false items in 100.
+3. On the adversarial set, no poisoned item is delivered as valid.
+4. Slice 4: zero leaks between partitions.
+5. A real pilot: one agent for 7 days with no perceived regression.
+
+## Phases
+
+| Phase | What | Gate it closes |
+| --- | --- | --- |
+| 0 | CI green and a stable tie-break in search (product and PoC) | 1 |
+| 1 | I-01 validity and conflict; run the complement test again | 2 |
+| 2 | I-03 consolidation in the product, and I-04 abstention | 2 |
+| 3 | Slice 4 (identity and partition) and governed writes with origin | 3, 4 |
+| 4 | Production on a self-hosted server and a pilot with one real agent | 5 |
+
+How phase 0 is tested: the 9 CI jobs on the pull request; `tests/store/test_lesson_search_tie_break.py`, which loads the same lessons into two fresh databases in opposite order, with new ids, and expects the same top 5; and, for the PoC, a check that loads the 100k base twice and compares the top 5 and the V2 package of 95 questions.
+
+## Order compared with the roadmap
+
+The phase order above is not the slice order of [ROADMAP.md](ROADMAP.md). I-01 validity and conflict (phase 1) and I-03 consolidation (phase 2) belong to slice 6 there ("consolidate, replace and expire memories"), and here they come before slice 4 (phase 3). The reason: gate 2 measures whether AXON adds value next to an existing agent memory, and that answer decides how much of slices 4 and 5 is worth building. This is a proposal, recorded as a row of "Proposed changes to the earlier items" in the roadmap; the slice list there is unchanged.

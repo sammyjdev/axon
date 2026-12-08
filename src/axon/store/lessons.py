@@ -97,6 +97,16 @@ _DOCUMENT = (
     " || setweight(to_tsvector('english', fix), 'D'))"
 )
 
+# Tie-break among lessons equal in rank and created_at: a key of the lesson's content,
+# computed at query time and compared as bytes (bytea), so it does not depend on the
+# database collation; the id (a uuid4 minted at write time) only after it. Without it,
+# two loads of the same lessons could return a different top 5. Unit (31) and record (30)
+# separators keep ("a b", "c") apart from ("a", "b c").
+_CONTENT_KEY = (
+    "sha256(convert_to(concat_ws(chr(31), kind, array_to_string(triggers, chr(30)),"
+    " mistake, tell, fix, source), 'UTF8'))"
+)
+
 # The query's own lexemes, OR-ed. Built from to_tsvector rather than by editing the
 # text of plainto_tsquery, so no character of the query can act as an operator.
 _ANY_WORD = (
@@ -208,7 +218,8 @@ class LessonStore:
         Any query word can match (an OR of its stemmed lexemes); rank is cover
         density over a document weighted triggers > mistake > tell > fix,
         normalised by document length. A query with no searchable word returns
-        nothing.
+        nothing. Lessons equal in rank and ``created_at`` come in the order of a key
+        of their content, then of their id, so two loads of the same lessons agree.
         """
         con = await self._connect()
         try:
@@ -227,7 +238,8 @@ class LessonStore:
             sql = (
                 f"SELECT {_COLS} FROM {TABLE}, ({_ANY_WORD}) q "  # noqa: S608
                 f"WHERE {where} "
-                f"ORDER BY ts_rank_cd({_DOCUMENT}, q.query, 1) DESC, created_at DESC "
+                f"ORDER BY ts_rank_cd({_DOCUMENT}, q.query, 1) DESC, created_at DESC, "
+                f"{_CONTENT_KEY}, id "
                 f"LIMIT {int(limit)}"
             )
             rows = await con.fetch(sql, *params)
