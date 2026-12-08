@@ -73,3 +73,27 @@ def undo(
     """Undo an applied act. Nothing is erased."""
     _run(lambda dsn: C.undo(dsn, act, by))
     typer.echo(f"undone act {act} by {by.strip()}")
+
+
+@consolidate_app.command("view")
+def view(partition: str = typer.Option(..., "--partition", help="A repo name")) -> None:
+    """The partition as consolidation sees it: uncovered decisions plus merged items."""
+    from axon.consolidation import view as V
+
+    items = _run(lambda dsn: V.view(dsn, partition))
+    merged = [i for i in items if i["kind"] == "merged"]
+    typer.echo(f"view {partition}: {len(items)} items ({len(merged)} merged)")
+    for item in merged:
+        sources = ", ".join(s["id"] for s in item["consolidated_from"])
+        typer.echo(f"{item['id']} (act {item['act']}, from {sources}): {item['summary']}")
+
+
+@consolidate_app.command("drifted")
+def drifted(partition: str = typer.Option(..., "--partition", help="A repo name")) -> None:
+    """Applied acts whose sources were rewritten, moved or deleted after the apply."""
+    from axon.consolidation import view as V
+
+    acts = _run(lambda dsn: V.drifted(dsn, partition))
+    typer.echo(f"drifted {partition}: {len(acts)} act(s)")
+    for act in acts:
+        typer.echo(f"act {act}")

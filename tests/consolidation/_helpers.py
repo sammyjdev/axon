@@ -154,6 +154,11 @@ class Decisions:
 
 def run_cli(*argv: str) -> tuple[int, str]:
     """`axon consolidate ...` through typer, in a thread so it may call asyncio.run."""
+    return run_axon("consolidate", *argv)
+
+
+def run_axon(*argv: str) -> tuple[int, str]:
+    """`axon ...` through typer, in a thread so it may call asyncio.run."""
     import concurrent.futures
 
     from typer.testing import CliRunner
@@ -161,8 +166,15 @@ def run_cli(*argv: str) -> tuple[int, str]:
     from axon.__main__ import app
 
     def go():
-        result = CliRunner().invoke(app, ["consolidate", *argv])
+        result = CliRunner().invoke(app, list(argv))
         return result.exit_code, result.output
 
     with concurrent.futures.ThreadPoolExecutor(1) as pool:
         return pool.submit(go).result()
+
+
+async def init_jsonb(con: asyncpg.Connection) -> None:
+    import json
+
+    await con.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads,
+                             schema="pg_catalog")
