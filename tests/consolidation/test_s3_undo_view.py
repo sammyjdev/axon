@@ -269,3 +269,7 @@ def test_t26_ac26_docs_list_the_commands_and_the_way_back() -> None:
     storage = (ROOT / "docs" / "storage.md").read_text(encoding="utf-8")
     assert "## Migration 0012: consolidation" in storage
     assert "DELETE FROM schema_version WHERE version = '0012_consolidation';" in h.way_back_sql()
+    reliability = (ROOT / "docs" / "RELIABILITY.md").read_text(encoding="utf-8")
+    [row] = [ln for ln in reliability.splitlines() if ln.startswith("| Consolidation, I-03")]
+    for words in ("122 of 122", "10,000", "fase2-load1", "run 48106448210", "2026-12-08"):
+        assert words in row, words
