@@ -148,6 +148,7 @@ async def _act(con: asyncpg.Connection, act_id: int) -> asyncpg.Record:
 
 
 async def _event(con: asyncpg.Connection, act_id: int, kind: str, actor: str) -> None:
+    require_identity(record=False)
     await con.execute(
         "INSERT INTO consolidation.act_event (act_id, kind, actor) VALUES ($1, $2, $3)",
         act_id, kind, actor,
@@ -160,6 +161,11 @@ async def propose(dsn: str, partition: str) -> ProposeResult:
         raise Refusal("partition_unknown")
     gate_identity()
     gate_partition(partition)
+    return await _propose(dsn, partition)
+
+
+async def _propose(dsn: str, partition: str) -> ProposeResult:
+    require_identity(record=False)  # the store backstop (F0.4); gate_identity refused first
     con = await connect(dsn)
     try:
         async with consolidation_transaction(con):
@@ -270,6 +276,15 @@ async def apply(
     """Write the merged item (ids only) and the event ``applied`` in one transaction.
     Returns the merged item id."""
     gate_identity()
+    return await _apply(dsn, act_id, _after_merged_item)
+
+
+async def _apply(
+    dsn: str,
+    act_id: int,
+    _after_merged_item: Callable[[asyncpg.Connection], Awaitable[None]] | None,
+) -> int:
+    require_identity(record=False)  # the store backstop (F0.4); gate_identity refused first
     con = await connect(dsn)
     refusal: str | None = None
     merged_id = 0
