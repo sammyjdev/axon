@@ -278,7 +278,7 @@ async def test_the_two_lesson_routes_have_the_same_guard(store_dsn, legacy_dsn):
     legacy = await _open("legacy", store_dsn, legacy_dsn)
     try:
         sql = (
-            "SELECT pg_get_triggerdef(t.oid) AS def, t.tgenabled AS enabled"
+            "SELECT pg_get_triggerdef(t.oid) AS def, t.tgenabled::text AS enabled"
             " FROM pg_trigger t WHERE t.tgrelid = 'public.lessons'::regclass"
             " AND t.tgname = 'provenance_guard'"
         )
@@ -308,7 +308,8 @@ async def test_every_guard_trigger_is_enabled_always(store_dsn):
     try:
         await apply_pg_migrations(con)
         rows = await con.fetch(
-            "SELECT c.relname, t.tgenabled FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid"
+            "SELECT c.relname, t.tgenabled::text AS tgenabled"
+            " FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid"
             " WHERE t.tgname = 'provenance_guard'"
         )
         assert {r["relname"]: r["tgenabled"] for r in rows} == {
