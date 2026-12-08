@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -62,9 +63,10 @@ def test_t06_ac6_no_llm_or_network_module_is_loaded() -> None:
         f"for m in {modules!r}: importlib.import_module(m)\n"
         f"print(sorted(set({list(FORBIDDEN_LOADED)!r}) & set(m.split('.')[0] for m in sys.modules)))\n"
     )
+    inherited = os.environ.get("PYTHONPATH", "")  # keeps the netguard of door 17
     out = subprocess.run(  # noqa: S603
         [sys.executable, "-c", code], capture_output=True, text=True, cwd=ROOT, check=True,
-        env={"PYTHONPATH": str(ROOT / "src"), "PATH": "/usr/bin:/bin"},
+        env={**os.environ, "PYTHONPATH": f"{ROOT / 'src'}{os.pathsep}{inherited}"},
     )
     assert out.stdout.strip() == "[]", out.stderr
 
