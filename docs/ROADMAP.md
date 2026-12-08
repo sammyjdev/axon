@@ -4,6 +4,8 @@ Status: current plan, 2026-12-04. It replaces the roadmap of 2026-11-26 (F0-F3),
 
 Direction: governed memory for coding agents. Identity separation enforced at capture and closed by default; offline traceability from a line to its commit to the agent session, with no transcript sent to a remote; a record of what enters the context, with retention, forget and export. These are planned, not built yet.
 
+What already works, what is missing, how each piece is tested and the five gates of "reliable enough" are in [RELIABILITY.md](RELIABILITY.md).
+
 Every item goes through a reviewed plan before it is built. No date is promised. Open work is tracked in GitHub issues as items enter execution.
 
 ## Slices, in order
@@ -46,6 +48,7 @@ These are proposals, not decisions; each one comes back as its own decision befo
 | F3.2 (launch with measured numbers), F3.3 (updated self-assessment) | deferred |
 | F2.6 (classifier) | stays paused |
 | F3.1 (open coding-memory benchmark) | becomes slice 7, internal version first |
+| I-01 (validity and conflict) and I-03 (consolidation), both in slice 6 | built before slice 4, as phases 1 and 2 of [RELIABILITY.md](RELIABILITY.md); the slice list above is unchanged |
 
 ## Storage, platforms and packaging
 

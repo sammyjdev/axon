@@ -94,6 +94,7 @@ promises the rollback; the dead flags themselves are still #217.
 | `QUICKSTART_LINUX.md` | Linux setup | current — rewritten in this pass (dead `pb` commands, wrong provider-profile keys) |
 | `QUICKSTART_MACOS.md` | macOS setup | current — rewritten in this pass (same defects as Linux) |
 | `QUICKSTART_WINDOWS_WSL2.md` | Windows/WSL2 setup | current - rewritten 2026-10-21 for dec-138: the remote host needs only `axon-postgres` |
+| `RELIABILITY.md` | Reliability map: what works, what is missing, how it is tested; the 5 gates of "reliable enough" and phases 0-4 (2026-12-07) | current |
 | ROADMAP.md | Public roadmap, slices 0-7 (2026-12-04) | current |
 | `SUPPORT_MATRIX.md` | Support matrix by mode/platform | current — rewritten in this pass (dead `pb` commands, wrong provider-profile keys, fabricated rate-limit defaults) |
 | `TIL_AUTOMATION.md` | TIL automation | stale - describes removed commands (pb til, pb deep suggest) |
@@ -116,7 +117,7 @@ tombstone `WHY.md` naming the evidence per file is one level up, at
 
 | Path | What it is | Note |
 |---|---|---|
-| `decisions/` (37 files) | The ADR corpus | Indexed by `ADR.md`, do not touch its index separately |
+| `decisions/` (38 files) | The ADR corpus | Indexed by `ADR.md`, do not touch its index separately |
 | `superpowers/specs/` | Design specs | Historical design specs; the embedder pipeline that indexed them was removed by dec-138 |
 | `superpowers/plans/` | Eval-run plans | Deliberately excluded from the index — indexing eval artifacts would leak answers into the measurement instrument |
 | `plans/` (2 files) | Live and reference task plans | See table below |
