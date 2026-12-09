@@ -141,10 +141,38 @@ async def bring_up_to_date(
         await refuse_behind(con, migrations_dir)
 
 
+async def act_as_owner(con: asyncpg.Connection) -> bool:
+    """`SET ROLE` to `AXON_OWNER_ROLE` when this login is a member of it and no superuser:
+    the migrate role holds the owner `WITH INHERIT FALSE`, so it reads and adopts only as
+    the owner. The app role is no member and stays itself (door 2)."""
+    owner = role_name(os.environ.get(OWNER_ROLE_ENV), OWNER_ROLE_ENV)
+    if owner is None:
+        return False
+    if await con.fetchval("SELECT to_regrole($1)", owner) is None:
+        return False
+    if await con.fetchval(
+        "SELECT NOT r.rolsuper AND pg_has_role(session_user, $1, 'MEMBER')"
+        " FROM pg_roles r WHERE r.rolname = session_user", owner):
+        await con.execute(f'SET ROLE "{owner}"')
+        return True
+    return False
+
+
+async def owner_connect(dsn: str) -> asyncpg.Connection:
+    """A connection to `dsn` acting as the owner role where `act_as_owner` allows it."""
+    con = await asyncpg.connect(dsn)
+    try:
+        await act_as_owner(con)
+    except BaseException:
+        await con.close()
+        raise
+    return con
+
+
 async def open_database(dsn: str, *, migrate: bool) -> str | None:
     """Refuse a newer schema, apply what is pending, and return the lessons route.
     With `AXON_MIGRATE_ON_OPEN=0` a pending migration is refused, not applied."""
-    con = await asyncpg.connect(dsn)
+    con = await owner_connect(dsn)
     try:
         await refuse_newer_schema(con)
         if migrate:

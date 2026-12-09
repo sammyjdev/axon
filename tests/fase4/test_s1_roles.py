@@ -146,7 +146,7 @@ def test_the_app_role_is_refused(migrated, name):
         try:
             await _control(con)
             try:
-                await con.execute(REFUSED[name].format(owner=db.owner_role))
+                await con.execute(REFUSED[name].replace("{owner}", db.owner_role))
             except asyncpg.PostgresError as exc:
                 return exc.sqlstate, []
             return None, []

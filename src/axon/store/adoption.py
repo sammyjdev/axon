@@ -27,6 +27,7 @@ from dataclasses import dataclass
 import asyncpg
 
 from axon.identity import require_identity
+from axon.store import pg_migrations
 
 #: Per item table, the SQL of the project a row belongs to; None: the table has none,
 #: so its rows are adopted only with `--unscoped`.
@@ -189,7 +190,7 @@ async def legacy_counts_at(
     dsn: str, scope: AdoptionScope, tables: tuple[str, ...] = tuple(PROJECT_OF)
 ) -> dict[str, int]:
     """`legacy_counts` on its own connection to `dsn`."""
-    con = await asyncpg.connect(dsn)
+    con = await pg_migrations.owner_connect(dsn)
     try:
         return await legacy_counts(con, scope, tables)
     finally:
@@ -198,7 +199,7 @@ async def legacy_counts_at(
 
 async def adopt_at(dsn: str, **kwargs) -> dict[str, int]:
     """`adopt` on its own connection to `dsn`: one database, one transaction."""
-    con = await asyncpg.connect(dsn)
+    con = await pg_migrations.owner_connect(dsn)
     try:
         return await adopt(con, **kwargs)
     finally:

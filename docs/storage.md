@@ -324,6 +324,11 @@ three schemas and `USAGE, SELECT` on their sequences; and `EXECUTE` on
 `TRIGGER`, `CREATE` or membership. `axon db status` prints the applied and pending
 versions and each missing or excess grant; it exits 0 with none, 3 otherwise.
 
+The migrate role holds the owner `WITH INHERIT FALSE`, so on its own it reads nothing.
+With `AXON_OWNER_ROLE` set, a login that is a member of that role and no superuser runs
+`SET ROLE` to it on the store's own connections (`axon db status`, opening the store,
+`axon partition adopt-legacy`). The app role is no member and stays itself.
+
 The service runs with `AXON_MIGRATE_ON_OPEN=0`: it opens the store with no DDL, and a
 pending migration is refused with `schema_behind` (CLI exit 2, the MCP tool's error) and
 nothing is written. Without the variable every process migrates on open, as before.

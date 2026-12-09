@@ -21,8 +21,8 @@ async def migrate(dsn: str, *, owner_role: str | None, app_role: str | None) -> 
 
 
 async def status(dsn: str, *, app_role: str | None) -> tuple[set[str], list[str], list[str]]:
-    """`axon db status`: (applied, pending, missing grant lines)."""
-    con = await asyncpg.connect(dsn)
+    """`axon db status`: (applied, pending, missing grant lines), read as the owner."""
+    con = await pg_migrations.owner_connect(dsn)
     try:
         applied = await pg_migrations.applied_versions(con)
         pending = await pg_migrations.pending_versions(con)
