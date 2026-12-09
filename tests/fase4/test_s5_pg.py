@@ -184,6 +184,25 @@ def _tool(name: str) -> str:
     return found
 
 
+def _restore(pg_restore: str, role: str, target: str, env: dict, dump: Path):
+    """pg_restore into `target` as `role`. With a client newer than 16 (the runner has no 16
+    client), its script goes through psql without `SET transaction_timeout`, which 16 lacks;
+    the VPS restores with its 16 client directly (restore-proof.sh)."""
+    environ = {**os.environ, **env}
+    if pg_restore.startswith(str(PG16_BIN)):
+        return subprocess.run(  # noqa: S603 - fixed arguments
+            [pg_restore, "--exit-on-error", f"--role={role}", "-d", target, str(dump)],
+            env=environ, capture_output=True, text=True, check=False)
+    script = subprocess.run(  # noqa: S603 - fixed arguments
+        [pg_restore, f"--role={role}", "-f", "-", str(dump)], env=environ,
+        capture_output=True, text=True, check=True).stdout
+    script = "\n".join(line for line in script.splitlines()
+                       if not line.startswith("SET transaction_timeout"))
+    return subprocess.run(  # noqa: S603 - fixed arguments
+        [_tool("psql"), "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", target], input=script,
+        env=environ, capture_output=True, text=True, check=False)
+
+
 async def _seed(db, monkeypatch) -> None:
     """Three partitions, legacy rows and one adoption row."""
     from tests.fase4.test_s1_roles import _legacy_rows
@@ -257,10 +276,7 @@ def test_a_dump_restored_as_the_migrate_role_matches_its_manifest(tmp_path, monk
             from axon.store.dump import _libpq, with_database
 
             target, env = _libpq(with_database(db.migrate, "axon_restore_test"))
-            done = subprocess.run(  # noqa: S603 - fixed arguments
-                [pg_restore, "--exit-on-error", f"--role={db.owner_role}", "-d", target,
-                 str(dump_path)], env={**os.environ, **env}, capture_output=True, text=True,
-                check=False)
+            done = _restore(pg_restore, db.owner_role, target, env, dump_path)
             assert done.returncode == 0, done.stderr[-2000:]
             restored = with_database(db.admin, "axon_restore_test")
             owners = asyncio.run(fetch(
