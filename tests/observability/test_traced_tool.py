@@ -58,7 +58,9 @@ async def test_decorator_emits_error_stage_and_reraises_on_exception(tmp_path) -
     err = records[1]
     assert err.payload["ok"] is False
     assert err.payload["error_type"] == "RuntimeError"
-    assert err.payload["error_msg"] == "boom"
+    # Fase 4 (crit 18): a closed code, never the message
+    assert "error_msg" not in err.payload
+    assert err.payload["error_code"] == "error"
     assert err.payload["latency_ms"] >= 0
 
 
