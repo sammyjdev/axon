@@ -18,6 +18,7 @@ import asyncpg
 
 from axon.consolidation.db import consolidation_transaction, init_connection
 from axon.identity import IdentityMissingError, require_identity, resolve_gates
+from axon.provenance import ScopeRefused, read_partition, require_scope
 
 RULE = "rule:exact-dup-v1"
 FP_SQL = "consolidation.fingerprint(frontmatter, body, vault_path, created_at)"
@@ -101,6 +102,14 @@ def set_hash(rows: list[tuple[str, str]]) -> str:
     return _sha("\n".join(f"{i}:{fp}" for i, fp in sorted(rows)))
 
 
+def gate_scope() -> None:
+    """The process's partition and declared origin (Fase 3), before the identity."""
+    try:
+        require_scope()
+    except ScopeRefused as refusal:
+        raise Refusal(refusal.code) from None
+
+
 def gate_identity() -> None:
     try:
         require_identity(record=False)
@@ -141,9 +150,13 @@ async def last_kind(con: asyncpg.Connection, act_id: int) -> str | None:
 
 
 async def _act(con: asyncpg.Connection, act_id: int) -> asyncpg.Record:
+    """The act, when it belongs to the process's partition (Fase 3). An act of another
+    partition, or one written before 0013 (NULL), is refused with `cross_partition`."""
     act = await con.fetchrow("SELECT * FROM consolidation.act WHERE id = $1", act_id)
     if act is None:
         raise Refusal("unknown_act")
+    if act["identity_partition"] != read_partition():
+        raise Refusal("cross_partition")
     return act
 
 
@@ -159,6 +172,7 @@ async def propose(dsn: str, partition: str) -> ProposeResult:
     """Group the partition by the rule and write acts, when its watermark changed."""
     if not partition.strip():
         raise Refusal("partition_unknown")
+    gate_scope()
     gate_identity()
     gate_partition(partition)
     return await _propose(dsn, partition)
@@ -172,8 +186,9 @@ async def _propose(dsn: str, partition: str) -> ProposeResult:
             await _lock(con, partition)
             rows = await con.fetch(
                 f"SELECT id, frontmatter, created_at, {FP_SQL} AS fp"  # noqa: S608
-                " FROM public.decisions WHERE frontmatter->>'repo' = $1 ORDER BY id",
-                partition,
+                " FROM public.decisions WHERE frontmatter->>'repo' = $1"
+                " AND identity_partition = $2 ORDER BY id",
+                partition, read_partition(),
             )
             watermark = set_hash([(r["id"], r["fp"]) for r in rows])
             last = await con.fetchval(
@@ -185,8 +200,9 @@ async def _propose(dsn: str, partition: str) -> ProposeResult:
             items = [{"id": r["id"], **r["frontmatter"]} for r in rows]
             known = {
                 r["source_set_hash"] for r in await con.fetch(
-                    "SELECT source_set_hash FROM consolidation.act WHERE partition = $1",
-                    partition)
+                    "SELECT source_set_hash FROM consolidation.act WHERE partition = $1"
+                    " AND identity_partition = $2",
+                    partition, read_partition())
             }
             approved = proposed = 0
             for group in plan_groups(items):
@@ -196,10 +212,10 @@ async def _propose(dsn: str, partition: str) -> ProposeResult:
                     continue
                 known.add(key)
                 act_id = await con.fetchval(
-                    "INSERT INTO consolidation.act"
-                    " (partition, decider, group_key, source_set_hash, watermark)"
-                    " VALUES ($1, $2, $3, $4, $5) RETURNING id",
-                    partition, RULE, group.key, key, watermark)
+                    "INSERT INTO consolidation.act (partition, decider, group_key,"
+                    " source_set_hash, watermark, identity_partition)"
+                    " VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+                    partition, RULE, group.key, key, watermark, require_scope().partition)
                 await con.executemany(
                     "INSERT INTO consolidation.act_source"
                     " (act_id, source_id, fingerprint, repo, status, ts, git_hash)"
@@ -228,6 +244,7 @@ async def approve(dsn: str, act_id: int, by: str) -> None:
     """A person marks a ``proposed`` act as safe; the event records the name and time."""
     if not by.strip():
         raise Refusal("name_missing")
+    gate_scope()
     gate_identity()
     con = await connect(dsn)
     try:
@@ -246,6 +263,9 @@ def _refusal_code(act: asyncpg.Record, recorded: list, current: dict) -> str | N
     """The first reason this act must not be applied, or None."""
     partition = act["partition"]
     live = [current[r["source_id"]] for r in recorded if r["source_id"] in current]
+    # a source moved to, or adopted into, another identity partition than the act's
+    if any(row["identity_partition"] != act["identity_partition"] for row in live):
+        return "cross_partition"
     repos = [r["frontmatter"].get("repo") or "" for r in live]
     if not partition or any(not repo for repo in repos):
         return "partition_unknown"
@@ -275,6 +295,7 @@ async def apply(
 ) -> int:
     """Write the merged item (ids only) and the event ``applied`` in one transaction.
     Returns the merged item id."""
+    gate_scope()
     gate_identity()
     return await _apply(dsn, act_id, _after_merged_item)
 
@@ -303,7 +324,7 @@ async def _apply(
                 act_id)
             ids = [r["source_id"] for r in recorded]
             rows = await con.fetch(
-                f"SELECT id, frontmatter, created_at, {FP_SQL} AS fp"  # noqa: S608
+                f"SELECT id, frontmatter, created_at, identity_partition, {FP_SQL} AS fp"  # noqa: S608
                 " FROM public.decisions WHERE id = ANY($1)", ids)
             current = {r["id"]: r for r in rows}
             refusal = _refusal_code(act, recorded, current)
@@ -333,6 +354,7 @@ async def undo(dsn: str, act_id: int, by: str) -> None:
     """Write the event ``undone``. Nothing is erased."""
     if not by.strip():
         raise Refusal("name_missing")
+    gate_scope()
     gate_identity()
     con = await connect(dsn)
     try:

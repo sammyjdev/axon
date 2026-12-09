@@ -17,6 +17,17 @@ from axon.activity.models import (
     SourceCursor,
 )
 from axon.identity import require_identity
+from axon.provenance import (
+    ORIGIN_UNKNOWN,
+    check_existing,
+    check_project,
+    guard_refusals,
+    marked,
+    read_partition,
+    register_session,
+    require_scope,
+    stamp,
+)
 from axon.store.pg_migrations import PG_MIGRATIONS_DIR, apply_pg_migrations
 from axon.store.protocols import ActivitySize
 
@@ -31,6 +42,51 @@ async def _init_conn(conn: asyncpg.Connection) -> None:
 
 
 _RELATIONS = ("context-delivered", "record-supported", "produced")
+
+_EVENT_INSERT = """
+    INSERT INTO activity_events (
+        event_id, schema_version, harness, source_id, session_id,
+        turn_id, call_id, parent_session_id, occurred_at, ingested_at,
+        kind, content, outcome, coverage, redactions,
+            identity_partition, origin_agent, origin_session, origin_commit, source_session
+    ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+        $16, $17, $18, $19, $20
+    )
+"""
+
+
+def _event_row(event: ActivityEvent, stamped: tuple) -> tuple:
+    return (
+        event.event_id, event.schema_version, event.harness, event.source_id,
+        event.session_id, event.turn_id, event.call_id, event.parent_session_id,
+        event.occurred_at, event.ingested_at, event.kind, event.content, event.outcome,
+        event.coverage, event.redactions, *stamped,
+    )
+
+
+async def _check_events(
+    con: asyncpg.Connection, harness: str, source_ids: list[str], partition: str
+) -> None:
+    """An event insert that stored nothing on its key `(harness, source_id)` because the
+    event there is of another partition, or a legacy one, is refused; nothing merges."""
+    found = await con.fetchrow(
+        "SELECT identity_partition, origin_agent FROM activity_events"
+        " WHERE harness = $1 AND source_id = ANY($2::text[])"
+        " AND (origin_agent IS NULL OR identity_partition IS DISTINCT FROM $3) LIMIT 1",
+        harness, source_ids, partition,
+    )
+    check_existing(found, partition)
+
+
+def _origin(row: asyncpg.Record) -> dict:
+    """`{"origin": "[origin unknown]"}` for a row with no declared origin, else {}."""
+    return {} if row["origin_agent"] else {"origin": ORIGIN_UNKNOWN}
+
+
+def _item(row: asyncpg.Record) -> dict:
+    """A row as a read delivers it: without `origin_agent`, marked when that is empty."""
+    return {**{k: v for k, v in row.items() if k != "origin_agent"}, **_origin(row)}
 
 
 class PostgresActivityRepository:
@@ -65,17 +121,23 @@ class PostgresActivityRepository:
             await self._pool.close()
             self._pool = None
 
+    @guard_refusals
     async def upsert_session(self, session: ActivitySession) -> None:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, session.project)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             await con.execute(
                 """
                 INSERT INTO activity_sessions (
                     session_id, harness, source_id, project, workspace,
-                    parent_session_id, status, coverage
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    parent_session_id, status, coverage,
+                    identity_partition, origin_agent, origin_session, origin_commit, source_session
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                 ON CONFLICT (harness, source_id) DO UPDATE SET
+                    identity_partition=EXCLUDED.identity_partition,
                     status=EXCLUDED.status,
                     coverage=EXCLUDED.coverage,
                     updated_at=now()
@@ -88,39 +150,21 @@ class PostgresActivityRepository:
                 session.parent_session_id,
                 session.status,
                 session.coverage,
+                *stamp(scope, source_session=session.session_id),
             )
 
+    @guard_refusals
     async def upsert_event(self, event: ActivityEvent) -> None:
+        scope = require_scope()
         require_identity(record=False)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             await con.execute(
-                """
-                INSERT INTO activity_events (
-                    event_id, schema_version, harness, source_id, session_id,
-                    turn_id, call_id, parent_session_id, occurred_at, ingested_at,
-                    kind, content, outcome, coverage, redactions
-                ) VALUES (
-                    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
-                )
-                ON CONFLICT (harness, source_id) DO NOTHING
-                """,
-                event.event_id,
-                event.schema_version,
-                event.harness,
-                event.source_id,
-                event.session_id,
-                event.turn_id,
-                event.call_id,
-                event.parent_session_id,
-                event.occurred_at,
-                event.ingested_at,
-                event.kind,
-                event.content,
-                event.outcome,
-                event.coverage,
-                event.redactions,
+                _EVENT_INSERT + " ON CONFLICT (harness, source_id) DO NOTHING",
+                *_event_row(event, stamp(scope, source_session=event.session_id)),
             )
+            await _check_events(con, event.harness, [event.source_id], scope.partition)
 
     async def get_cursor(self, *, harness: str, source_id: str) -> SourceCursor | None:
         pool = await self._ensure_pool()
@@ -140,40 +184,21 @@ class PostgresActivityRepository:
             fingerprint=row["fingerprint"],
         )
 
+    @guard_refusals
     async def replay_spooled_event(
         self, event: ActivityEvent, cursor: SourceCursor, *, byte_offset: int
     ) -> None:
+        scope = require_scope()
         require_identity(record=False)
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             async with con.transaction():
+                await register_session(con, scope)
                 await con.execute(
-                    """
-                    INSERT INTO activity_events (
-                        event_id, schema_version, harness, source_id, session_id,
-                        turn_id, call_id, parent_session_id, occurred_at, ingested_at,
-                        kind, content, outcome, coverage, redactions
-                    ) VALUES (
-                        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
-                    )
-                    ON CONFLICT (harness, source_id) DO NOTHING
-                    """,
-                    event.event_id,
-                    event.schema_version,
-                    event.harness,
-                    event.source_id,
-                    event.session_id,
-                    event.turn_id,
-                    event.call_id,
-                    event.parent_session_id,
-                    event.occurred_at,
-                    event.ingested_at,
-                    event.kind,
-                    event.content,
-                    event.outcome,
-                    event.coverage,
-                    event.redactions,
+                    _EVENT_INSERT + " ON CONFLICT (harness, source_id) DO NOTHING",
+                    *_event_row(event, stamp(scope, source_session=event.session_id)),
                 )
+                await _check_events(con, event.harness, [event.source_id], scope.partition)
                 await con.execute(
                     """
                     INSERT INTO activity_cursors (harness, source_id, fingerprint, byte_offset)
@@ -189,6 +214,7 @@ class PostgresActivityRepository:
                     byte_offset,
                 )
 
+    @guard_refusals
     async def record_evidence_link(
         self,
         *,
@@ -199,17 +225,21 @@ class PostgresActivityRepository:
         event_id: str | None,
         relation: str,
     ) -> int:
+        scope = require_scope()
         require_identity(record=False)
         if relation not in _RELATIONS:
             raise ValueError(f"relation MUST be one of {_RELATIONS}, got: {relation}")
 
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             row = await con.fetchrow(
                 """
                 INSERT INTO activity_evidence_links (
-                    target_type, target_id, session_id, turn_id, event_id, relation, created_at
-                ) VALUES ($1, $2, $3, $4, $5, $6, now())
+                    target_type, target_id, session_id, turn_id, event_id, relation,
+                    created_at,
+                    identity_partition, origin_agent, origin_session, origin_commit, source_session
+                ) VALUES ($1, $2, $3, $4, $5, $6, now(), $7, $8, $9, $10, $11)
                 RETURNING id
                 """,
                 target_type,
@@ -218,25 +248,28 @@ class PostgresActivityRepository:
                 turn_id,
                 event_id,
                 relation,
+                *stamp(scope, source_session=session_id),
             )
             return row["id"]
 
     async def get_evidence_links(self, *, target_type: str, target_id: str) -> list[dict]:
+        partition = read_partition()
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT 
-                    id, target_type, target_id, session_id, 
-                    turn_id, event_id, relation, created_at
+                SELECT
+                    id, target_type, target_id, session_id,
+                    turn_id, event_id, relation, created_at, origin_agent
                 FROM activity_evidence_links
-                WHERE target_type = $1 AND target_id = $2
+                WHERE target_type = $1 AND target_id = $2 AND identity_partition = $3
                 ORDER BY created_at ASC
                 """,
                 target_type,
                 target_id,
+                partition,
             )
-            return [dict(row) for row in rows]
+            return [_item(row) for row in rows]
 
     async def list_sessions(
         self,
@@ -249,10 +282,10 @@ class PostgresActivityRepository:
         pool = await self._ensure_pool()
         
         offset = int(cursor) if cursor else 0
-        where_clauses = []
-        args: list[object] = []
-        idx = 1
-        
+        where_clauses = ["identity_partition = $1"]
+        args: list[object] = [read_partition()]
+        idx = 2
+
         if project:
             where_clauses.append(f"project = ${idx}")
             args.append(project)
@@ -281,7 +314,7 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(sql, *args)
             
-        sessions = [ActivitySession(**dict(row)) for row in rows]
+        sessions = [ActivitySession(**dict(row), **_origin(row)) for row in rows]
         
         next_cursor = None
         if len(sessions) > limit:
@@ -290,6 +323,7 @@ class PostgresActivityRepository:
             
         return sessions, next_cursor
 
+    @guard_refusals
     async def ingest_batch(
         self,
         sessions: list[ActivitySession],
@@ -301,17 +335,22 @@ class PostgresActivityRepository:
         """Store one source's new sessions and events and advance its cursor,
         all or nothing, without a spool file per event. Returns how many events
         were new."""
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, *(s.project for s in sessions))
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             async with con.transaction():
+                await register_session(con, scope)
                 await con.executemany(
                     """
                     INSERT INTO activity_sessions (
                         session_id, harness, source_id, project, workspace,
-                        parent_session_id, status, coverage
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                        parent_session_id, status, coverage,
+    identity_partition, origin_agent, origin_session, origin_commit, source_session
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                     ON CONFLICT (session_id) DO UPDATE SET
+                        identity_partition=EXCLUDED.identity_partition,
                         coverage=EXCLUDED.coverage,
                         updated_at=now()
                     """,
@@ -319,6 +358,7 @@ class PostgresActivityRepository:
                         (
                             s.session_id, s.harness, s.source_id, s.project,
                             s.workspace, s.parent_session_id, s.status, s.coverage,
+                            *stamp(scope, source_session=s.session_id),
                         )
                         for s in sessions
                     ],
@@ -331,26 +371,14 @@ class PostgresActivityRepository:
                     source_ids,
                 )
                 await con.executemany(
-                    """
-                    INSERT INTO activity_events (
-                        event_id, schema_version, harness, source_id, session_id,
-                        turn_id, call_id, parent_session_id, occurred_at, ingested_at,
-                        kind, content, outcome, coverage, redactions
-                    ) VALUES (
-                        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
-                    )
-                    ON CONFLICT DO NOTHING
-                    """,
-                    [
-                        (
-                            e.event_id, e.schema_version, e.harness, e.source_id,
-                            e.session_id, e.turn_id, e.call_id, e.parent_session_id,
-                            e.occurred_at, e.ingested_at, e.kind, e.content,
-                            e.outcome, e.coverage, e.redactions,
-                        )
-                        for e in events
-                    ],
+                    _EVENT_INSERT + " ON CONFLICT DO NOTHING",
+                    [_event_row(e, stamp(scope, source_session=e.session_id)) for e in events],
                 )
+                for harness in {e.harness for e in events}:
+                    await _check_events(
+                        con, harness, [e.source_id for e in events if e.harness == harness],
+                        scope.partition,
+                    )
                 await con.execute(
                     """
                     INSERT INTO activity_cursors (harness, source_id, fingerprint, byte_offset)
@@ -382,7 +410,7 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT e.session_id, e.occurred_at, e.harness, s.project,
+                SELECT e.session_id, e.occurred_at, e.harness, s.project, e.origin_agent,
                        e.content->>'role' AS role, e.content->>'text' AS text
                 FROM activity_events e
                 LEFT JOIN activity_sessions s ON s.session_id = e.session_id
@@ -391,6 +419,7 @@ class PostgresActivityRepository:
                   AND e.content->>'text' ILIKE '%' || $1 || '%'
                   AND ($2::text IS NULL OR s.project = $2)
                   AND ($3::text IS NULL OR e.harness = $3)
+                  AND e.identity_partition = $5
                 ORDER BY e.occurred_at DESC
                 LIMIT $4
                 """,
@@ -398,26 +427,29 @@ class PostgresActivityRepository:
                 project,
                 harness,
                 limit,
+                read_partition(),
             )
-        return [dict(r) for r in rows]
+        return [_item(r) for r in rows]
 
     async def list_session_events(self, session_id: str) -> list[ActivityEvent]:
         """Every event of a session, oldest first."""
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(
-                "SELECT * FROM activity_events WHERE session_id=$1 ORDER BY occurred_at",
+                "SELECT * FROM activity_events WHERE session_id=$1 AND identity_partition=$2 "
+                "ORDER BY occurred_at",
                 session_id,
+                read_partition(),
             )
-        return [ActivityEvent(**dict(row)) for row in rows]
+        return [ActivityEvent(**dict(row), **_origin(row)) for row in rows]
 
     async def search_events(
         self, query: str, *, filters: ActivityFilters, limit: int, offset: int
     ) -> list[ActivityEvent]:
         """Events whose content holds `query`, newest first."""
-        where_clauses = ["e.content::text ILIKE $1"]
-        args: list[object] = [f"%{query}%"]
-        idx = 2
+        where_clauses = ["e.content::text ILIKE $1", "e.identity_partition = $2"]
+        args: list[object] = [f"%{query}%", read_partition()]
+        idx = 3
 
         if filters.project:
             where_clauses.append(f"s.project = ${idx}")
@@ -463,27 +495,37 @@ class PostgresActivityRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             rows = await con.fetch(sql, *args)
-        return [ActivityEvent(**dict(row)) for row in rows]
+        return [ActivityEvent(**dict(row), **_origin(row)) for row in rows]
 
     async def activity_size_bytes(self) -> ActivitySize:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            size = await con.fetchval("SELECT pg_total_relation_size('activity_events')")
-        return ActivitySize(int(size), "pg_total_relation_size")
+            # Only the rows of this process's partition count: the table size would
+            # disclose how much another partition holds.
+            size = await con.fetchval(
+                "SELECT COALESCE(sum(pg_column_size(e.*)), 0) FROM activity_events e "
+                "WHERE identity_partition = $1",
+                read_partition(),
+            )
+        return ActivitySize(int(size), "pg_column_size")
 
+    @guard_refusals
     async def add_commit_link(
         self, *, commit: str, session_id: str, event_id: str | None
     ) -> bool:
         """Link a commit to the session that produced it; False when already linked."""
+        scope = require_scope()
         require_identity(record=False)
         pool = await self._ensure_pool()
-        async with pool.acquire() as con:
+        async with pool.acquire() as con, con.transaction():
+            await register_session(con, scope)
             row = await con.fetchrow(
                 """
                 INSERT INTO activity_evidence_links (
-                    target_type, target_id, session_id, event_id, relation, created_at
+                    target_type, target_id, session_id, event_id, relation, created_at,
+                    identity_partition, origin_agent, origin_session, origin_commit, source_session
                 )
-                SELECT 'commit', $1, $2, $3, 'produced', now()
+                SELECT 'commit', $1, $2, $3, 'produced', now(), $4, $5, $6, $7, $8
                 WHERE NOT EXISTS (
                     SELECT 1 FROM activity_evidence_links
                     WHERE target_type = 'commit' AND session_id = $2 AND relation = 'produced'
@@ -494,6 +536,7 @@ class PostgresActivityRepository:
                 commit,
                 session_id,
                 event_id,
+                *stamp(scope, source_session=session_id, commit=commit),
             )
         return row is not None
 
@@ -501,9 +544,11 @@ class PostgresActivityRepository:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
             row = await con.fetchrow(
-                "SELECT * FROM activity_sessions WHERE session_id = $1", session_id
+                "SELECT * FROM activity_sessions WHERE session_id = $1 AND identity_partition = $2",
+                session_id,
+                read_partition(),
             )
-        return dict(row) if row else None
+        return _item(row) if row else None
 
     async def session_ids_for_transcript(self, path: str) -> list[str]:
         """Sessions imported from the transcript at `path`; their source_id is '<path>::<id>'."""
@@ -511,15 +556,21 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 "SELECT session_id FROM activity_sessions "
-                "WHERE source_id = $1 || '::' || session_id ORDER BY created_at",
+                "WHERE source_id = $1 || '::' || session_id AND identity_partition = $2 "
+                "ORDER BY created_at",
                 path,
+                read_partition(),
             )
         return [r["session_id"] for r in rows]
 
     async def list_session_ids(self) -> list[str]:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            rows = await con.fetch("SELECT session_id FROM activity_sessions ORDER BY created_at")
+            rows = await con.fetch(
+                "SELECT session_id FROM activity_sessions WHERE identity_partition = $1 "
+                "ORDER BY created_at",
+                read_partition(),
+            )
         return [r["session_id"] for r in rows]
 
     async def list_tool_events(self, session_id: str) -> list[dict]:
@@ -527,14 +578,16 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT event_id, call_id, kind, content, occurred_at
+                SELECT event_id, call_id, kind, content, occurred_at, origin_agent
                 FROM activity_events
                 WHERE session_id = $1 AND kind IN ('tool_call', 'tool_result')
+                  AND identity_partition = $2
                 ORDER BY occurred_at, event_id
                 """,
                 session_id,
+                read_partition(),
             )
-        return [dict(r) for r in rows]
+        return [_item(r) for r in rows]
 
     async def find_commit_origins(self, commit: str) -> list[dict]:
         """Sessions that produced `commit` (full or short hash), with the link's event time."""
@@ -542,7 +595,7 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT s.session_id, s.harness, s.project, s.workspace,
+                SELECT s.session_id, s.harness, s.project, s.workspace, s.origin_agent,
                        l.event_id, COALESCE(e.occurred_at, s.created_at) AS occurred_at
                 FROM activity_evidence_links l
                 JOIN activity_sessions s ON s.session_id = l.session_id
@@ -550,11 +603,13 @@ class PostgresActivityRepository:
                 WHERE l.target_type = 'commit' AND l.relation = 'produced'
                   AND (l.target_id = $1
                        OR ($1 LIKE l.target_id || '%' AND length(l.target_id) >= 7))
+                  AND l.identity_partition = $2 AND s.identity_partition = $2
                 ORDER BY occurred_at
                 """,
                 commit,
+                read_partition(),
             )
-        return [dict(r) for r in rows]
+        return [_item(r) for r in rows]
 
     async def last_user_prompts(
         self, session_id: str, *, before, limit: int = 3
@@ -564,20 +619,23 @@ class PostgresActivityRepository:
         async with pool.acquire() as con:
             rows = await con.fetch(
                 """
-                SELECT COALESCE(content->>'text', content->'content'->0->>'text') AS text
+                SELECT COALESCE(content->>'text', content->'content'->0->>'text') AS text,
+                       origin_agent
                 FROM activity_events
                 WHERE session_id = $1 AND kind = 'message' AND occurred_at <= $2
                   AND content->>'role' = 'user'
                   AND COALESCE(content->>'injected', 'false') <> 'true'
                   AND COALESCE(content->>'text', content->'content'->0->>'text', '') <> ''
+                  AND identity_partition = $4
                 ORDER BY occurred_at DESC, event_id DESC
                 LIMIT $3
                 """,
                 session_id,
                 before,
                 limit,
+                read_partition(),
             )
-        return [r["text"] for r in reversed(rows)]
+        return [marked(r["text"], r) for r in reversed(rows)]
 
     async def recent_sessions(self, project: str, *, limit: int) -> list[RecentSession]:
         """The last `limit` main sessions of `project`, newest activity first.
@@ -590,26 +648,29 @@ class PostgresActivityRepository:
             try:
                 rows = await con.fetch(
                     """
-                    SELECT s.session_id, s.harness, s.workspace, l.last_at
+                    SELECT s.session_id, s.harness, s.workspace, l.last_at, s.origin_agent
                     FROM activity_sessions s
                     JOIN LATERAL (
                         SELECT max(occurred_at) AS last_at FROM activity_events e
                         -- usage snapshots carry the import time, not the session's
                         WHERE e.session_id = s.session_id AND e.kind <> 'usage'
+                          AND e.identity_partition = $3
                     ) l ON l.last_at IS NOT NULL
                     WHERE s.project = $1 AND s.parent_session_id IS NULL
+                      AND s.identity_partition = $3
                     ORDER BY l.last_at DESC, s.session_id
                     LIMIT $2
                     """,
                     project,
                     limit,
+                    read_partition(),
                 )
             except asyncpg.UndefinedTableError:
                 return []  # migration 0006 not applied here yet: nothing is recorded
         return [
             RecentSession(
                 session_id=r["session_id"], harness=r["harness"],
-                workspace=r["workspace"], last_at=r["last_at"],
+                workspace=r["workspace"], last_at=r["last_at"], origin=_origin(r).get("origin"),
             )
             for r in rows
         ]

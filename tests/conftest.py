@@ -37,6 +37,15 @@ if not (_PARENT_SESSION and os.path.exists(_PARENT_SESSION)):
 # credential store, which would hand real provider keys to every test.
 os.environ["AXON_CREDENTIALS_FILE"] = os.devnull
 
+#: The scope every test runs with (Fase 3, criterion 10): a partition and a declared agent,
+#: never the operator's. Set here for the session fixtures and the hooks a test spawns,
+#: and again per test by `_test_scope`; a test that needs none unsets it on purpose.
+TEST_PARTITION = "personal"
+TEST_AGENT = "test-agent"
+os.environ["AXON_PARTITION"] = TEST_PARTITION
+os.environ["AXON_AGENT"] = TEST_AGENT
+os.environ.pop("AXON_SESSION_ID", None)
+
 # Every AXON-owned relational/vector table, truncated between tests so the
 # shared Postgres container gives each test a clean slate (the isolation that
 # the retired per-test SQLite files used to provide - dec-121 Phase 3).
@@ -427,6 +436,20 @@ def _identity_declared(
         encoding="utf-8",
     )
     return path
+
+
+@pytest.fixture(autouse=True)
+def _test_scope(monkeypatch: pytest.MonkeyPatch):
+    """Every test writes and reads as `personal`, declared by `test-agent`, in a process
+    scope read afresh: a process reads its scope once, a test is a new process."""
+    monkeypatch.setenv("AXON_PARTITION", TEST_PARTITION)
+    monkeypatch.setenv("AXON_AGENT", TEST_AGENT)
+    monkeypatch.delenv("AXON_SESSION_ID", raising=False)
+    from axon import provenance
+
+    provenance.reset_for_tests()
+    yield
+    provenance.reset_for_tests()
 
 
 @pytest.fixture

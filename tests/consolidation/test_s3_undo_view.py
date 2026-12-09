@@ -17,6 +17,7 @@ import asyncpg  # noqa: E402
 
 from axon.consolidation import consolidate as C  # noqa: E402
 from axon.consolidation import view as V  # noqa: E402
+from tests._store_helpers import STAMP_SQL, stamp_row  # noqa: E402
 from tests.consolidation import _helpers as h  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -239,9 +240,11 @@ async def test_t25_ac25_ten_thousand_decisions_in_one_partition(empty_dsn, capsy
     try:
         await h.init_jsonb(con)
         await apply_pg_migrations(con)
+        stamp = await stamp_row(con, "decisions")
         await con.executemany(
-            "INSERT INTO decisions (id, frontmatter, body, vault_path, created_at)"
-            " VALUES ($1, $2, $3, NULL, $4)", rows)
+            f"INSERT INTO decisions (id, frontmatter, body, vault_path, created_at, {STAMP_SQL})"
+            " VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9)",
+            [(*row, *stamp.values()) for row in rows])
         started = time.perf_counter()
         first = await C.propose(dsn, "demo-load")
         t_new = time.perf_counter() - started

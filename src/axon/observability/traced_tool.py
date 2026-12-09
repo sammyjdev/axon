@@ -277,6 +277,7 @@ def traced_tool(
     risk: RiskClass,
     name: str | None = None,
     store: TraceStore | None = None,
+    touches_items: bool = True,
 ) -> Callable[[Callable[..., Awaitable[Any]]], Callable[..., Awaitable[Any]]]:
     def decorator(
         fn: Callable[..., Awaitable[Any]],
@@ -337,6 +338,26 @@ def traced_tool(
                     )
                     raise exc
 
+            if touches_items:
+                from axon.provenance import ScopeRefused, read_partition, require_scope
+
+                # before any store opens: no scope, no write, and no row for the refusal;
+                # a read needs the partition only, a write also the declared origin
+                try:
+                    require_scope() if risk in ("write", "destructive") else read_partition()
+                except ScopeRefused as refused:
+                    recorder.append_stage(
+                        "error",
+                        payload={
+                            "ok": False,
+                            "latency_ms": 0,
+                            "error_type": "ScopeRefused",
+                            "error_msg": str(refused)[:200],
+                            "reason_code": refused.code,
+                        },
+                    )
+                    raise
+
             token = _CURRENT_RECORDER.set(recorder)
             start = time.perf_counter()
             try:
@@ -354,7 +375,11 @@ def traced_tool(
                         "error_msg": str(exc)[:200],
                     },
                 )
-                await _record_tool_failure(tool_name=tool_name, ctx=ctx_str, exc=exc)
+                from axon.provenance import ScopeRefused
+
+                # a refusal of the partition or the origin writes no row, not even this one
+                if not isinstance(exc, ScopeRefused):
+                    await _record_tool_failure(tool_name=tool_name, ctx=ctx_str, exc=exc)
                 raise
             else:
                 latency_ms = int((time.perf_counter() - start) * 1000)

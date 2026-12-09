@@ -24,14 +24,30 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import UUID
 
 import asyncpg
 
 from axon.identity import require_identity
 from axon.models.lesson import LessonRecord
+from axon.provenance import (
+    ORIGIN_UNKNOWN,
+    check_existing,
+    guard_refusals,
+    marked,
+    read_partition,
+    register_session,
+    require_scope,
+    stamp,
+)
 
 logger = logging.getLogger(__name__)
+
+#: The part of migration 0013 the legacy lessons database gets; it has no runner.
+LEGACY_0013 = Path(__file__).parent / "migrations" / "legacy_lessons_0013.sql"
+#: Serializes `LessonStore.init` on one database ("axonles1").
+_INIT_LOCK = 0x61786F6E6C657331
 
 
 @dataclass(frozen=True)
@@ -136,47 +152,62 @@ class LessonStore:
         self._dsn = dsn
 
     async def init(self) -> None:
-        """Create the table and add the delivery counters if they are missing."""
+        """Create the table, add the delivery counters if they are missing, and the
+        partition, the origin and their guard of migration 0013 (Fase 3)."""
         con = await asyncpg.connect(self._dsn)
         try:
-            await con.execute(_DDL)
-            # CREATE TABLE IF NOT EXISTS is a no-op on a table that already exists, so the
-            # DDL above never reaches a deployment that predates these columns. Additive and
-            # idempotent: the counters start at 0, which is the truth for every row written
-            # before delivery was recorded.
-            await con.execute(
-                f"ALTER TABLE {TABLE} "
-                "ADD COLUMN IF NOT EXISTS retrieved_count integer NOT NULL DEFAULT 0"
-            )
-            await con.execute(
-                f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS last_retrieved_at timestamptz"
-            )
+            async with con.transaction():
+                # one init at a time: CREATE OR REPLACE of a function is not concurrent-safe
+                await con.execute("SELECT pg_advisory_xact_lock($1)", _INIT_LOCK)
+                await con.execute(_DDL)
+                # CREATE TABLE IF NOT EXISTS is a no-op on a table that already exists, so
+                # the DDL above never reaches a deployment that predates these columns.
+                # Additive and idempotent: the counters start at 0, which is the truth for
+                # every row written before delivery was recorded.
+                await con.execute(
+                    f"ALTER TABLE {TABLE} "
+                    "ADD COLUMN IF NOT EXISTS retrieved_count integer NOT NULL DEFAULT 0"
+                )
+                await con.execute(
+                    f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS last_retrieved_at timestamptz"
+                )
+                await con.execute(LEGACY_0013.read_text(encoding="utf-8"))
         finally:
             await con.close()
 
+    @guard_refusals
     async def insert(self, lesson: LessonRecord) -> UUID:
-        """Store ``lesson`` and return its id."""
+        """Store ``lesson`` and return its id, stamped with the process's partition and
+        declared origin."""
+        scope = require_scope()
         require_identity(record=False)
         con = await self._connect()
         try:
-            await con.execute(
-                "INSERT INTO lessons"
-                " (id, kind, triggers, mistake, tell, fix, source, created_at)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-                lesson.id, lesson.kind, lesson.triggers, lesson.mistake, lesson.tell,
-                lesson.fix, lesson.source, lesson.created_at,
-            )
+            async with con.transaction():
+                await register_session(con, scope)
+                await con.execute(
+                    "INSERT INTO lessons"
+                    " (id, kind, triggers, mistake, tell, fix, source, created_at,"
+                    " identity_partition, origin_agent, origin_session, origin_commit,"
+                    " source_session)"
+                    " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+                    lesson.id, lesson.kind, lesson.triggers, lesson.mistake, lesson.tell,
+                    lesson.fix, lesson.source, lesson.created_at, *stamp(scope),
+                )
         finally:
             await con.close()
         return lesson.id
 
     async def get(self, lesson_id: UUID) -> LessonRecord | None:
         """Return the lesson with ``lesson_id``, or None if there is none."""
+        partition = read_partition()
         con = await self._connect()
         try:
             row = await con.fetchrow(
-                f"SELECT {_COLS} FROM lessons WHERE id = $1",  # noqa: S608
+                f"SELECT {_COLS}, origin_agent FROM lessons WHERE id = $1"  # noqa: S608
+                " AND identity_partition = $2",
                 lesson_id,
+                partition,
             )
         finally:
             await con.close()
@@ -191,31 +222,45 @@ class LessonStore:
         collision-free ``source`` keys - like the corpus seed - are the
         only ones for whom "a match" and "the match" coincide.
         """
+        partition = read_partition()
         con = await self._connect()
         try:
             row = await con.fetchrow(
-                f"SELECT {_COLS} FROM lessons WHERE source = $1 LIMIT 1",  # noqa: S608
+                f"SELECT {_COLS}, origin_agent FROM lessons WHERE source = $1"  # noqa: S608
+                " AND identity_partition = $2 LIMIT 1",
                 source,
+                partition,
             )
         finally:
             await con.close()
         return self._row_to_lesson(row) if row is not None else None
 
+    @guard_refusals
     async def update(self, lesson: LessonRecord) -> None:
         """Overwrite the content of the row at ``lesson.id``.
 
         ``id`` and ``created_at`` are not among the SET columns: an update
-        corrects an existing entry, it does not mint a new one.
+        corrects an existing entry, it does not mint a new one. Nor are the partition
+        and the origin: the row keeps the ones it was first stored with.
         """
+        scope = require_scope()
         require_identity(record=False)
         con = await self._connect()
         try:
-            await con.execute(
-                "UPDATE lessons SET kind = $2, triggers = $3, mistake = $4, tell = $5,"
-                " fix = $6, source = $7 WHERE id = $1",
-                lesson.id, lesson.kind, lesson.triggers, lesson.mistake, lesson.tell,
-                lesson.fix, lesson.source,
-            )
+            async with con.transaction():
+                # a lesson of another partition, or a legacy one, stays as it is
+                found = await con.fetchrow(
+                    "SELECT identity_partition, origin_agent FROM lessons"
+                    " WHERE id = $1 FOR UPDATE",
+                    lesson.id,
+                )
+                check_existing(found, scope.partition)
+                await con.execute(
+                    "UPDATE lessons SET kind = $2, triggers = $3, mistake = $4, tell = $5,"
+                    " fix = $6, source = $7 WHERE id = $1",
+                    lesson.id, lesson.kind, lesson.triggers, lesson.mistake, lesson.tell,
+                    lesson.fix, lesson.source,
+                )
         finally:
             await con.close()
 
@@ -236,10 +281,11 @@ class LessonStore:
         nothing. Lessons equal in rank and ``created_at`` come in the order of a key
         of their content, then of their id, so two loads of the same lessons agree.
         """
+        partition = read_partition()
         con = await self._connect()
         try:
-            params: list = [query]
-            clauses = [f"{_DOCUMENT} @@ q.query"]
+            params: list = [query, partition]
+            clauses = [f"{_DOCUMENT} @@ q.query", "identity_partition = $2"]
             if kind is not None:
                 params.append(kind)
                 clauses.append(f"kind = ${len(params)}")
@@ -268,6 +314,7 @@ class LessonStore:
             # Guarded HERE as well as inside: the rule is that delivery never depends on
             # measuring delivery, and a rule that only holds while the current
             # implementation is in place is not the rule.
+            unknown = await self._origin_unknown(con, [row["id"] for row in rows])
             try:
                 await self._record_retrieval(con, [row["id"] for row in rows])
             except Exception:  # noqa: BLE001 - never cost the caller its results
@@ -277,7 +324,9 @@ class LessonStore:
                 logger.warning("lesson retrieval bookkeeping failed", exc_info=True)
         finally:
             await con.close()
-        return LessonResults(self._row_to_lesson(row) for row in rows)
+        return LessonResults(
+            self._row_to_lesson(row, unknown=row["id"] in unknown) for row in rows
+        )
 
     async def catalog(self) -> list[LessonHandle]:
         """Every lesson's id, kind and triggers - and NOT a delivery.
@@ -292,15 +341,18 @@ class LessonStore:
         Newest first: a corpus grows, the render truncates, and the lesson written today is
         the one most likely to be about a mistake still being made.
         """
+        partition = read_partition()
         con = await self._connect()
         try:
             rows = await con.fetch(
-                f"SELECT id, kind, triggers FROM {TABLE} ORDER BY created_at DESC"  # noqa: S608
+                f"SELECT id, kind, triggers, origin_agent FROM {TABLE}"  # noqa: S608
+                " WHERE identity_partition = $1 ORDER BY created_at DESC",
+                partition,
             )
         finally:
             await con.close()
         return [
-            LessonHandle(id=r["id"], kind=r["kind"], triggers=list(r["triggers"]))
+            LessonHandle(id=r["id"], kind=marked(r["kind"], r), triggers=list(r["triggers"]))
             for r in rows
         ]
 
@@ -327,16 +379,33 @@ class LessonStore:
         except Exception:  # noqa: BLE001 - see the docstring: never cost the caller
             logger.warning("could not record lesson retrieval", exc_info=True)
 
+    async def _origin_unknown(self, con: asyncpg.Connection, ids: list) -> set:
+        """Of `ids`, the lessons with no declared origin, to be delivered marked. Asked
+        after the search, apart from it: the origin never ranks or filters a lesson."""
+        if not ids:
+            return set()
+        rows = await con.fetch(
+            f"SELECT id FROM {TABLE} WHERE id = ANY($1::uuid[])"  # noqa: S608
+            " AND origin_agent IS NULL",
+            ids,
+        )
+        return {r["id"] for r in rows}
+
     async def _connect(self) -> asyncpg.Connection:
         return await asyncpg.connect(self._dsn)
 
     @staticmethod
-    def _row_to_lesson(row: asyncpg.Record) -> LessonRecord:
+    def _row_to_lesson(row: asyncpg.Record, *, unknown: bool | None = None) -> LessonRecord:
+        """The lesson of a row. `[origin unknown]` before the mistake when the row has no
+        declared origin: from its `origin_agent` when read, else from `unknown`."""
+        if unknown is None:
+            unknown = "origin_agent" in row.keys() and not row["origin_agent"]
+        mistake = f"{ORIGIN_UNKNOWN} {row['mistake']}" if unknown else row["mistake"]
         return LessonRecord(
             id=row["id"],
             kind=row["kind"],
             triggers=list(row["triggers"]),
-            mistake=row["mistake"],
+            mistake=mistake,
             tell=row["tell"],
             fix=row["fix"],
             source=row["source"],

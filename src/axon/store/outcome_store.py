@@ -16,6 +16,15 @@ import asyncpg
 from pydantic import BaseModel, Field
 
 from axon.identity import require_identity
+from axon.provenance import (
+    check_project,
+    guard_refusals,
+    marked,
+    read_partition,
+    register_session,
+    require_scope,
+    stamp,
+)
 from axon.store.pg_migrations import migrate_database
 
 if TYPE_CHECKING:
@@ -52,17 +61,24 @@ class OutcomeStore:
             await self._open_first()
         return await asyncpg.connect(self._dsn)
 
+    @guard_refusals
     async def save_outcome(self, outcome: OutcomeRecord) -> int:
+        scope = require_scope()
         require_identity(record=False)
+        check_project(scope.partition, outcome.project)
         con = await self._connect()
         try:
-            return await con.fetchval(
-                "INSERT INTO outcome_record"
-                " (project, context, summary, outcome, tags_json, created_at)"
-                " VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
-                outcome.project, outcome.context, outcome.summary, outcome.outcome,
-                json.dumps(outcome.tags), outcome.created_at,
-            )
+            async with con.transaction():
+                await register_session(con, scope)
+                return await con.fetchval(
+                    "INSERT INTO outcome_record"
+                    " (project, context, summary, outcome, tags_json, created_at,"
+                    " identity_partition, origin_agent, origin_session, origin_commit,"
+                    " source_session)"
+                    " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+                    outcome.project, outcome.context, outcome.summary, outcome.outcome,
+                    json.dumps(outcome.tags), outcome.created_at, *stamp(scope),
+                )
         finally:
             await con.close()
 
@@ -71,8 +87,9 @@ class OutcomeStore:
     ) -> list[OutcomeRecord]:
         rows = await self._fetch(
             "SELECT * FROM outcome_record WHERE project = $1 AND context = $2"
+            " AND identity_partition = $4"
             " ORDER BY created_at DESC LIMIT $3",
-            project, context, limit,
+            project, context, limit, read_partition(),
         )
         return [self._row_to_outcome(row) for row in rows]
 
@@ -80,8 +97,8 @@ class OutcomeStore:
         self, tag: str, *, project: str | None = None,
         context: str | None = None, limit: int = 10,
     ) -> list[OutcomeRecord]:
-        conditions: list[str] = []
-        params: list[object] = []
+        conditions: list[str] = ["identity_partition = $1"]
+        params: list[object] = [read_partition()]
         if project is not None:
             params.append(project)
             conditions.append(f"project = ${len(params)}")
@@ -111,7 +128,8 @@ class OutcomeStore:
             id=row["id"],
             project=row["project"],
             context=row["context"],
-            summary=row["summary"],
+            # a row read with `SELECT *` has its origin: none, and the item is marked
+            summary=marked(row["summary"], row),
             outcome=row["outcome"],
             tags=json.loads(row["tags_json"]),
             created_at=row["created_at"],

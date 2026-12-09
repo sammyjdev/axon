@@ -89,7 +89,8 @@ class TestHooksInstall:
         (tmp_path / ".pre-commit-config.yaml").write_text("repos: []\n")
         with patch("os.isatty", return_value=True):
             result = runner.invoke(
-                app, ["hooks", "install", "--path", str(tmp_path), "--apply"]
+                app, ["hooks", "install", "--path", str(tmp_path), "--apply",
+                      "--partition", "personal"]
             )
         assert result.exit_code == 0
         text = (tmp_path / ".pre-commit-config.yaml").read_text()

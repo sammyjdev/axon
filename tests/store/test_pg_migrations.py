@@ -22,7 +22,6 @@ from axon.store.pg_migrations import (  # noqa: E402
     PG_MIGRATIONS_DIR,
     apply_pg_migrations,
 )
-from axon.store.session_store import SessionNote  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -450,18 +449,22 @@ async def test_0010_creates_store_meta_and_lessons(pg_dsn) -> None:
 
 
 async def test_0009_downgrade_and_reupgrade(pg_dsn, tmp_path: Path, monkeypatch) -> None:
-    from tests._store_helpers import default_store
+    from tests.consolidation._helpers import migrations_through
     from tests.test_docs_storage import downgrade_sql
 
     monkeypatch.setenv("AXON_PG_URL", pg_dsn)
     start = datetime(2026, 1, 1, tzinfo=UTC)
+    # The way back of 0009 runs on a database at 0012 at most: after 0013, the way back
+    # of 0013 comes first (docs/storage.md, "Code downgrade after 0013").
+    at_0012 = migrations_through(tmp_path / "at-0012", "0012")
     con = await asyncpg.connect(pg_dsn)
     try:
         await con.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
-        async with default_store() as store:
-            await store.sessions.save_note(
-                SessionNote(project="p", body="before", created_at=start)
-            )
+        await apply_pg_migrations(con, at_0012)
+        await con.execute(
+            "INSERT INTO session_note (project, body, body_digest, created_at)"
+            " VALUES ('p', 'before', $1, $2)", _sha("before"), start,
+        )
         recorded = await _end_state(con)
         versions = {version for (version,) in recorded["versions"]}
         assert {M0009, M0010} <= versions
@@ -480,8 +483,7 @@ async def test_0009_downgrade_and_reupgrade(pg_dsn, tmp_path: Path, monkeypatch)
         # the old key dedupes again
         assert await con.fetchval(_OLD_NOTE, "p", "written by the old code", start) is None
 
-        async with default_store():
-            pass
+        await apply_pg_migrations(con, at_0012)
 
         assert await _end_state(con) == recorded
         for table, text, digest in (

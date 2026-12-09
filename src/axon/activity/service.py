@@ -3,6 +3,7 @@ import logging
 from collections.abc import AsyncIterator, Iterable, Sequence
 from dataclasses import dataclass
 
+from axon import provenance
 from axon.activity.export import event_to_jsonl_line, jsonl_line_to_event
 from axon.activity.models import (
     ActivityEvent,
@@ -62,14 +63,18 @@ class ActivityService:
         replayed under the wrong (harness, source_id) cursor identity, or
         this call's cursor would be stamped onto an unrelated source.
         """
+        scope = provenance.require_scope(projects=tuple(s.project for s in sessions))
         require_identity()
         spooled = 0
         warnings: list[str] = []
         cursor_payload = cursor.model_dump(mode="json")
+        # each spooled item carries the partition and the origin it was written under
+        stamped = provenance.scope_payload(scope)
 
         for session in sessions:
             await spool_event(
-                {"item_type": "session", "data": session.model_dump(mode="json")},
+                {"item_type": "session", "data": session.model_dump(mode="json"),
+                 "scope": stamped},
                 commit_hash=f"session-{session.harness}-{session.session_id}",
             )
             spooled += 1
@@ -81,6 +86,7 @@ class ActivityService:
                     "cursor": cursor_payload,
                     "byte_offset": byte_offset,
                     "data": event.model_dump(mode="json"),
+                    "scope": stamped,
                 },
                 commit_hash=event.event_id,
             )
@@ -92,6 +98,12 @@ class ActivityService:
             return activity_error_is_retryable(e)
 
         async def sink(payload: dict) -> None:
+            # a payload without a partition and an origin, or of another partition,
+            # is quarantined, never stored (Fase 3, criterion 9)
+            with provenance.replaying(provenance.scope_from_payload(payload)):
+                await _store(payload)
+
+        async def _store(payload: dict) -> None:
             if payload.get("item_type") == "session":
                 session_obj = ActivitySession.model_validate(payload["data"])
                 await self.repo.upsert_session(session_obj)

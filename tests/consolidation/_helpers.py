@@ -9,6 +9,7 @@ from pathlib import Path
 import asyncpg
 
 from axon.store.pg_migrations import PG_MIGRATIONS_DIR
+from tests._store_helpers import stamp_row
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "storage.md"
 WAY_BACK_HEADING = "## Code downgrade after 0012"
@@ -62,14 +63,18 @@ async def guard_triggers(con: asyncpg.Connection) -> set[str]:
 
 async def insert_decision(con: asyncpg.Connection, n: int, repo: str = "demo-a") -> None:
     """A fictional row written straight to the table (outside any consolidation)."""
+    stamp = await stamp_row(con, "decisions")
+    extra = "".join(f", {column}" for column in stamp)
+    slots = "".join(f", ${i}" for i in range(5, 5 + len(stamp)))
     await con.execute(
-        "INSERT INTO public.decisions (id, frontmatter, body, vault_path, created_at)"
+        f"INSERT INTO public.decisions (id, frontmatter, body, vault_path, created_at{extra})"
         " VALUES ($1, $2::jsonb, $3, NULL, '2026-01-01T00:00:00Z'::timestamptz"
-        " + make_interval(mins => $4))",
+        f" + make_interval(mins => $4){slots})",
         f"dec-{n:03d}",
         '{"repo": "%s", "status": "active", "summary": "Texto sintetico %d"}' % (repo, n),
         f"Texto sintetico {n}",
         n,
+        *stamp.values(),
     )
 
 
@@ -107,10 +112,12 @@ async def act_of(con: asyncpg.Connection, source_id: str) -> int:
 async def forge_act(con: asyncpg.Connection, partition: str, ids: list[str],
                     kind: str = "approved") -> int:
     """An act written by hand, for refusals that a normal propose cannot reach."""
+    stamp = await stamp_row(con, "consolidation.act")
+    extra = ", identity_partition" if stamp else ""
     act = await con.fetchval(
-        "INSERT INTO consolidation.act (partition, decider, group_key, source_set_hash, watermark)"
-        " VALUES ($1, 'test:forged', 'k', $2, 'w') RETURNING id",
-        partition, f"forged-{'-'.join(ids)}-{kind}")
+        "INSERT INTO consolidation.act (partition, decider, group_key, source_set_hash, watermark"
+        f"{extra}) VALUES ($1, 'test:forged', 'k', $2, 'w'{', $3' if stamp else ''}) RETURNING id",
+        partition, f"forged-{'-'.join(ids)}-{kind}", *stamp.values())
     for sid in ids:
         await con.execute(
             "INSERT INTO consolidation.act_source"

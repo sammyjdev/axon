@@ -15,7 +15,7 @@ import asyncpg  # noqa: E402
 from axon.consolidation.db import consolidation_transaction  # noqa: E402
 from axon.store.errors import StoreSchemaTooNew  # noqa: E402
 from axon.store.pg_migrations import apply_pg_migrations, refuse_newer_schema  # noqa: E402
-from tests._store_helpers import fresh_database  # noqa: E402
+from tests._store_helpers import fresh_database, stamp_row  # noqa: E402
 from tests.consolidation import _helpers as h  # noqa: E402
 
 GUARDS = {"consolidation_guard_row", "consolidation_guard_truncate"}
@@ -37,9 +37,12 @@ async def _at_0011(dsn: str, tmp_path: Path, rows: int = 12) -> asyncpg.Connecti
 
 async def _with_acts(con: asyncpg.Connection) -> None:
     """One act with its source, event, merged item and watermark, written as 0012 allows."""
+    stamp = await stamp_row(con, "consolidation.act")
     act = await con.fetchval(
-        "INSERT INTO consolidation.act (partition, decider, group_key, source_set_hash, watermark)"
-        " VALUES ('demo-a', 'test', 'k', 'h', 'w') RETURNING id")
+        "INSERT INTO consolidation.act (partition, decider, group_key, source_set_hash, watermark"
+        + (", identity_partition) VALUES ('demo-a', 'test', 'k', 'h', 'w', $1)" if stamp
+           else ") VALUES ('demo-a', 'test', 'k', 'h', 'w')")
+        + " RETURNING id", *stamp.values())
     await con.execute(
         "INSERT INTO consolidation.act_source (act_id, source_id, fingerprint, repo, status, ts)"
         " VALUES ($1, 'dec-001', 'f', 'demo-a', 'active', now())", act)
@@ -72,7 +75,9 @@ async def test_t02_ac2_consolidation_transaction_cannot_write_decisions(dsn, tmp
     """T-02 AC2: IF a consolidation transaction writes public.decisions THEN 42501 and the dump is unchanged; outside one the UPDATE is accepted."""
     con = await _at_0011(dsn, tmp_path)
     try:
-        await apply_pg_migrations(con)
+        # at 0012: from 0013 on, rows written before it are legacy rows that no UPDATE
+        # changes (tests/partition), and this is the guard of 0012 alone
+        await apply_pg_migrations(con, h.migrations_through(tmp_path / "at-0012", "0012"))
         before = await h.dump_hash(con)
         writes = (
             "UPDATE public.decisions SET body = 'x'",
@@ -128,7 +133,8 @@ async def test_t04_ac4_way_back_lets_older_code_open_and_keeps_rows(dsn, tmp_pat
     """T-04 AC4: WHEN the way back of docs/storage.md runs on a database with acts THEN 0011 code opens it, the guards are gone, and no row changes."""
     con = await _at_0011(dsn, tmp_path)
     try:
-        await apply_pg_migrations(con)
+        # the way back of 0012 runs on a database at 0012; after 0013 its own comes first
+        await apply_pg_migrations(con, h.migrations_through(tmp_path / "at-0012", "0012"))
         await _with_acts(con)
         old_code = h.migrations_through(tmp_path / "old", "0011")
         with pytest.raises(StoreSchemaTooNew):

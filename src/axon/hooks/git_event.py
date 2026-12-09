@@ -24,6 +24,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from axon import provenance
 from axon.adr.signal import Signal, SignalKind, detect, detect_lesson
 from axon.core.decision import SUMMARY_MAX_LEN, Decision
 from axon.core.repo_identity import repo_identity
@@ -62,7 +63,10 @@ def _repo_root(cwd: Path | None = None) -> Path:
 
 
 def _detect_agent() -> str:
-    agent = os.environ.get("AXON_AGENT", "manual")
+    """The harness type a draft decision records (`Decision.agent`). The agent itself is
+    the declared origin, `AXON_AGENT`, with no default: without it the hook refuses
+    (`origin_missing`) before this runs."""
+    agent = provenance.require_scope().agent
     return agent if agent in _AGENTS else "manual"
 
 
@@ -291,11 +295,19 @@ _HANDLERS = {
 
 
 def _refused() -> bool:
-    """True after reporting that this machine may not capture."""
+    """True after reporting that this machine may not capture. The partition, from the
+    hook's own block, and the declared origin come first (Fase 3)."""
     try:
         where: Path | None = _repo_root()
     except Exception:  # not in a repository: the record takes the cwd
         where = None
+    try:
+        provenance.require_scope()
+    except provenance.ScopeRefused as refusal:
+        provenance.report_hook_refusal(
+            refusal, kind="git_hook", where=None if where is None else str(where)
+        )
+        return True
     try:
         require_identity(where=where)
     except IdentityMissingError as exc:
@@ -310,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     if not argv or argv[0] not in _HANDLERS:
         return 0
     event = argv[0]
+    provenance.set_process_kind("git-hook")
     if _refused():
         return 0
     # the hook's stderr is shown: only AXON's own lines may reach it, no log record
@@ -318,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
         axon_logger.addHandler(logging.NullHandler())
     try:
         asyncio.run(_HANDLERS[event]())
+    except provenance.ScopeRefused as refusal:  # e.g. a work project outside employer
+        provenance.report_hook_refusal(refusal, kind="git_hook")
     except Exception as exc:  # top-level guard — never block git
         logger.warning("git event %s failed: %s", event, exc)
     return 0

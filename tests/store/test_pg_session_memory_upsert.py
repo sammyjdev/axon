@@ -74,8 +74,13 @@ async def _rows(pg_dsn: str, sid: str = "s-1") -> list[dict]:
     return await _fetch(pg_dsn, "SELECT * FROM session_memory WHERE session_id = $1", sid)
 
 
+#: Who stored the row (Fase 3), not what it says: tests/partition checks them.
+_ORIGIN = ("identity_partition", "origin_agent", "origin_session", "origin_commit",
+           "source_session")
+
+
 def _content(row: dict) -> dict:
-    return {k: v for k, v in row.items() if k not in ("id", "session_id")}
+    return {k: v for k, v in row.items() if k not in ("id", "session_id", *_ORIGIN)}
 
 
 async def test_same_session_id_upserts_one_row(repo, pg_dsn) -> None:

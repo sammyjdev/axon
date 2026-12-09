@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from axon import provenance
 from axon.store.session_store import SessionMemory, SessionStore
 
 
@@ -32,6 +33,8 @@ def _session_payload(**overrides) -> dict:
         "summary": "spooled while postgres was down",
         "raw_turns": 12,
         "created_at": "2026-01-01T12:30:45+00:00",
+        # spooled by a process of this partition, with a declared origin (Fase 3)
+        "scope": provenance.scope_payload(provenance.require_scope()),
     }
     payload.update(overrides)
     return payload

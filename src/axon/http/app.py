@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from axon.config.runtime import load_runtime_config
+from axon.provenance import ScopeRefused, read_partition
 from axon.store import close_process_store, open_process_store, process_store
 
 _RUNTIME = load_runtime_config()
@@ -116,6 +117,9 @@ async def _require_bearer_token(
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """One store for the process, opened and migrated here and not per request."""
+    from axon.provenance import set_process_kind
+
+    set_process_kind("serve-http")
     await open_process_store()
     try:
         yield
@@ -130,6 +134,13 @@ app = FastAPI(
     dependencies=[Depends(_require_bearer_token)],
     lifespan=_lifespan,
 )
+
+
+@app.exception_handler(ScopeRefused)
+async def _scope_refused(_request: Request, refused: ScopeRefused) -> JSONResponse:
+    """A route that reads items, in a process with no known partition (Fase 3): 503 and
+    the refusal code, never an item."""
+    return JSONResponse(status_code=503, content={"error": refused.code})
 
 
 @app.middleware("http")
@@ -269,6 +280,8 @@ _ACTIVITY_API_MAX_LIMIT = 100
 async def _get_activity_service():
     from axon.activity.service import ActivityService  # noqa: PLC0415
 
+    # the four activity routes read items: no partition, no store (503 above)
+    read_partition()
     return ActivityService(process_store().activity)
 
 

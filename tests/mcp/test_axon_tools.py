@@ -40,13 +40,26 @@ async def test_axon_capture_creates_decision(store: SessionStore) -> None:
     assert found[0].summary == "adopt sqlite graph"
 
 
-async def test_axon_capture_unknown_agent_falls_back_to_manual(
+async def test_axon_capture_non_harness_agent_is_labelled_manual(
     store: SessionStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("AXON_AGENT", raising=False)
+    # `test-agent` (conftest) is declared but is no harness: the label is `manual`
     await server.axon_capture(summary="a decision", repo="axon")
     found = await store.find_decisions_by_repo("axon")
     assert found[0].agent == "manual"
+
+
+async def test_axon_capture_without_agent_is_refused(
+    store: SessionStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from axon import provenance
+
+    # Fase 3: no fallback to `manual` for the origin; nothing is stored
+    monkeypatch.delenv("AXON_AGENT", raising=False)
+    provenance.reset_for_tests()
+    with pytest.raises(provenance.ScopeRefused, match="origin_missing"):
+        await server.axon_capture(summary="a decision", repo="axon")
+    assert await store.find_decisions_by_repo("axon") == []
 
 
 async def test_axon_get_context_recalls_decisions(store: SessionStore) -> None:

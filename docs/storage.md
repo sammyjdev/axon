@@ -132,3 +132,173 @@ The schema `consolidation` and its rows stay: the acts and their undo history ar
 deleted, and older code does not read them. A later AXON applies `0012` again on its
 next start; every statement of it can run again, it keeps every `consolidation` row and
 it creates the guard triggers again.
+
+## Migration 0013: partition and provenance
+
+`0013_partition_provenance` only adds. No row is filled in, no column changes, nothing is
+deleted, and every statement can run again.
+
+- Five nullable `text` columns on the 12 item tables (`decisions`, `adr`, `sessions`,
+  `session_memory`, `session_note`, `code_change`, `failure_record`, `outcome_record`,
+  `activity_sessions`, `activity_events`, `activity_evidence_links`, `lessons`):
+  `identity_partition` (`client`, `employer` or `personal`), `origin_agent`,
+  `origin_session`, `origin_commit` and `source_session`. `origin_session` is a foreign
+  key to `provenance.process_session`. `consolidation.act` gets `identity_partition`.
+- The schema `provenance`: `process_session` (one row per AXON process that stored an
+  item) and `adoption` (one row per database per run of `axon partition adopt-legacy`).
+  Both are append-only.
+- The guard, `provenance.guard_item`, a trigger on each item table, enabled ALWAYS so
+  it fires with `session_replication_role = replica` too. Postgres refuses with SQLSTATE
+  42501, the code in HINT:
+  - an INSERT whose partition is not one of the three, or that declares no origin;
+  - an UPDATE that changes the partition or the origin of a row that has an origin;
+  - an UPDATE or DELETE of a row without an origin (a legacy row), except the two
+    retrieval counters of `lessons`, and the partition set once from NULL in the
+    transaction of its `provenance.adoption` row.
+
+A row written before `0013` keeps NULL in the five columns: a legacy row. No read returns
+it until a person adopts its project with `axon partition adopt-legacy`, and no write
+changes it.
+
+The origin is declared, not authenticated: `AXON_AGENT` says who wrote an item, and no
+rule of search, validity or consolidation reads it. The guard stops every AXON path and
+any SQL that forgets the partition. It is no boundary against a role that can drop or
+disable a trigger, or write an adoption row by hand: the role of the CI and of the
+compose file owns the tables. A role of its own comes with Fase 4.
+
+On the `legacy` lessons route, `LessonStore.init` gives the lessons database the same
+columns, the schema `provenance` and the same guard (`legacy_lessons_0013.sql`).
+
+### Adopting legacy rows: `axon partition adopt-legacy`
+
+```bash
+axon partition adopt-legacy --partition personal --project my-side-project
+axon partition adopt-legacy --partition personal --unscoped
+```
+
+A person runs it at a terminal: it refuses (`not_interactive`) when stdin or stdout is not
+a terminal. It takes exactly one scope: `--project <name>`, the legacy rows of that
+project, or `--unscoped`, the legacy rows with no project (code changes and lessons have
+no project, so only `--unscoped` reaches them). It prints the legacy rows per table, then
+asks the person to type the partition again; anything else refuses (`not_confirmed`) and
+changes nothing. A project listed in `work_projects` is adopted only into `employer`
+(`work_project`).
+
+In each database, one transaction writes the `provenance.adoption` row (partition, scope,
+counts, OS user, terminal) and then sets `identity_partition` on the rows. The guard
+accepts the change from NULL only with that row in the same transaction. The store goes
+first, the `legacy` lessons database second, with the same `adoption_id`. A run stopped
+between the two leaves the remaining lessons unreadable, which is closed, and running the
+same command again adopts them. With nothing to adopt it prints `0 rows changed` and
+writes no row.
+
+Adoption sets the partition and nothing else. The origin stays NULL: an adopted row stays
+read-only under the guard, and every read delivers it marked `[origin unknown]`. Adoption
+deletes nothing and has no way back in AXON: the `provenance.adoption` row records which
+rows were adopted, when and by whom.
+
+## Code downgrade after 0013
+
+Once `0013` is applied, code from c12b086 to f65a928 refuses to open the store
+(`refuse_newer_schema`). There are two ways back. Both keep every column, the schema
+`provenance`, every index and every row: nothing is deleted but rows of metadata. Both
+open reads across partitions to the older binary, which has no partition filter: it
+reads every partition and every legacy item. After Fase 4, both are G-ops. With data in
+partitions, the fix of a bad release is a release forward, not a way back. To go further
+back than `0012`, run a way back of `0013` first.
+
+1. Stop every writer first: the MCP servers, `axon serve-http`, and every hook and
+   command that could save.
+2. Make a backup of each database: the store and, on the `legacy` lessons route, the
+   database `AXON_LESSONS_PG_URL` names.
+
+### Read-only way back (the default)
+
+Run this block once in each database (the same database once when both URLs name it),
+for example with `psql -1 -f`. It deletes only the rows that say `0013` is applied.
+
+```sql
+DELETE FROM provenance.applied WHERE version = '0013_partition_provenance';
+DO $$
+BEGIN
+    IF to_regclass('public.schema_version') IS NOT NULL THEN
+        DELETE FROM public.schema_version WHERE version = '0013_partition_provenance';
+    END IF;
+END $$;
+```
+
+The guard stays. The older binary opens the store and reads, but it writes nothing and
+changes nothing: Postgres refuses its INSERT, which has no partition, and every UPDATE
+or DELETE of a row, with SQLSTATE 42501. Only the retrieval counters of a lesson still
+count. A later AXON applies `0013` again on its next start and writes are back.
+
+### Full way back
+
+Only when neither database holds a partitioned row. First run this check in both
+databases. It changes nothing and raises when an item table of that database holds a
+row with a partition; if it raises in either, stop here.
+
+```sql
+DO $$
+DECLARE
+    t text;
+    n bigint;
+BEGIN
+    FOREACH t IN ARRAY ARRAY[
+        'decisions', 'adr', 'sessions', 'session_memory', 'session_note', 'code_change',
+        'failure_record', 'outcome_record', 'activity_sessions', 'activity_events',
+        'activity_evidence_links', 'lessons'] LOOP
+        IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+            EXECUTE format(
+                'SELECT count(*) FROM public.%I WHERE identity_partition IS NOT NULL', t)
+                INTO n;
+            IF n > 0 THEN
+                RAISE EXCEPTION 'full way back refused: % has % partitioned row(s)', t, n;
+            END IF;
+        END IF;
+    END LOOP;
+END $$;
+```
+
+Then run this block in each database. It checks again, and raises and changes nothing
+when a partitioned row is there. Without one it drops the guard triggers and the rows
+that say `0013` is applied.
+
+```sql
+DO $$
+DECLARE
+    t text;
+    n bigint;
+    tables text[] := ARRAY[
+        'decisions', 'adr', 'sessions', 'session_memory', 'session_note', 'code_change',
+        'failure_record', 'outcome_record', 'activity_sessions', 'activity_events',
+        'activity_evidence_links', 'lessons'];
+BEGIN
+    FOREACH t IN ARRAY tables LOOP
+        IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+            EXECUTE format(
+                'SELECT count(*) FROM public.%I WHERE identity_partition IS NOT NULL', t)
+                INTO n;
+            IF n > 0 THEN
+                RAISE EXCEPTION 'full way back refused: % has % partitioned row(s)', t, n;
+            END IF;
+        END IF;
+    END LOOP;
+    FOREACH t IN ARRAY tables LOOP
+        IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+            EXECUTE format('DROP TRIGGER IF EXISTS provenance_guard ON public.%I', t);
+        END IF;
+    END LOOP;
+    IF to_regclass('consolidation.act') IS NOT NULL THEN
+        EXECUTE 'DROP TRIGGER IF EXISTS provenance_guard ON consolidation.act';
+    END IF;
+    DELETE FROM provenance.applied WHERE version = '0013_partition_provenance';
+    IF to_regclass('public.schema_version') IS NOT NULL THEN
+        DELETE FROM public.schema_version WHERE version = '0013_partition_provenance';
+    END IF;
+END $$;
+```
+
+The older binary then writes in its own shape: a new row has NULL in the five columns, a
+legacy row, which no read of this code returns until it is adopted. A later AXON
+applies `0013` again and the guard is back.

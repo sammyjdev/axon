@@ -253,15 +253,25 @@ class SessionStore:
 
         Each payload is dispatched to its kind-specific writer. Retryable
         DB errors leave the file in place; malformed files are quarantined.
+        A payload is stored with the partition and the origin it was spooled
+        under; one without them, or of another partition, is quarantined
+        (`origin_missing`, `partition_mismatch`) and nothing of it is stored.
         Returns the structured drain result.
         """
+        from axon import provenance
         from axon.store.pending import drain_pending as _drain
 
         # before any file is read, so a refusal moves and quarantines nothing
+        provenance.require_scope()
         require_identity()
         paths = _pending_paths()
 
         async def sink(payload: dict) -> None:
+            scope = provenance.scope_from_payload(payload)
+            with provenance.replaying(scope):
+                await _store(payload)
+
+        async def _store(payload: dict) -> None:
             kind = payload.get("kind")
             if kind == "code_change":
                 await (await self._sessions()).save_code_change_inner(

@@ -265,7 +265,7 @@ def test_commit_from_restricted_subfolder_is_skipped(event, tmp_path, monkeypatc
         git(repo, "commit", "-q", "--allow-empty", *_MESSAGE)
         git(repo, "checkout", "-q", "main")
         command = ("merge", "-q", "--ff-only", "side")
-    install_hooks(repo)
+    install_hooks(repo, partition="personal")
 
     done = _run(repo / "client" / "x", *command)
 
@@ -295,7 +295,7 @@ def test_repository_holding_tree_is_skipped(case, tmp_path, monkeypatch):
     if case == "pull":
         clone = _clone(repo, tree.O / "clone")
         git(clone, *commit)
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         done = _run(inside, "pull", "-q", "--ff-only", str(clone), "main")
         event = "git_post_merge"
     elif case == "pull-rebase":
@@ -304,18 +304,18 @@ def test_repository_holding_tree_is_skipped(case, tmp_path, monkeypatch):
         git(clone, "commit", "-q", "-m", "chore: upstream")
         _change(repo, "local.txt")
         git(repo, "commit", "-q", *_MESSAGE)
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         done = _run(inside, "pull", "-q", "--rebase", str(clone), "main")
     elif case == "bang-alias":
         git(repo, "config", "alias.ci", "!git commit")
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         done = _run(inside, "ci", "-q", "--allow-empty", *_MESSAGE)
     elif case in ("commit-root", "commit-other"):
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         done = _run(repo if case == "commit-root" else repo / "other", *commit)
     elif case == "worktree-elsewhere":
         wt = worktree(repo, tree.O / "wt")
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         done = _run(wt, *commit)
         folders.append(wt)
     elif case == "tree-in-worktree":
@@ -323,13 +323,13 @@ def test_repository_holding_tree_is_skipped(case, tmp_path, monkeypatch):
         wt = worktree(repo, tree.O / "wt2")
         (wt / "client").mkdir()
         monkeypatch.setenv("AXON_RESTRICTED_ROOT", str(wt / "client"))
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         done = _run(repo, *commit)
         folders = [repo, wt]
     else:
         elsewhere = tree.O / "elsewhere"
         elsewhere.mkdir()
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         done = _run(elsewhere, f"--git-dir={repo / '.git'}", "--work-tree=.", *commit)
         folders.append(elsewhere)
 
@@ -339,7 +339,7 @@ def test_repository_holding_tree_is_skipped(case, tmp_path, monkeypatch):
 @_NEEDS_SH
 def test_later_rebase_of_skipped_commit_is_skipped(tmp_path, monkeypatch):
     _, repo = _mono(tmp_path, monkeypatch)
-    install_hooks(repo)
+    install_hooks(repo, partition="personal")
     _change(repo, "local.txt")
     first = _run(repo / "client" / "x", "commit", "-q", *_MESSAGE)
     _assert_one_skip(first, "git_commit", repo)
@@ -370,7 +370,7 @@ def test_unproven_worktrees_are_skipped(case, tmp_path, monkeypatch, capsys):
         assert git_event.main(["commit"]) == 0
         err = capsys.readouterr().err
     else:
-        install_hooks(repo)
+        install_hooks(repo, partition="personal")
         # the hooks move with the git directory; `repo/.git` becomes a link to it
         git(repo, "init", "-q", f"--separate-git-dir={tree.O / 'sep.git'}")
         if case == "separate-set":
@@ -394,8 +394,8 @@ def test_unproven_worktrees_are_skipped(case, tmp_path, monkeypatch, capsys):
 def test_other_repository_is_captured(tmp_path, monkeypatch):
     tree, repo = _mono(tmp_path, monkeypatch)
     solo = init_repo(tree.O / "solo")
-    install_hooks(solo)
-    install_hooks(repo)
+    install_hooks(solo, partition="personal")
+    install_hooks(repo, partition="personal")
     _change(solo, "solo.txt")
 
     done = _run(solo, "commit", "-q", *_MESSAGE)

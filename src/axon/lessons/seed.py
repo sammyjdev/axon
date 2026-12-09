@@ -33,6 +33,8 @@ before deciding what to do:
   same ``created_at``): the corpus is the source of truth, so a corrected
   entry corrects the stored lesson too.
 * An existing row whose content is identical -> skip, with no write.
+* An existing row with no declared origin (a legacy lesson, adopted; read-only
+  since migration 0013) -> skip, with no write, whatever its content.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from axon.models.lesson import LessonRecord
+from axon.provenance import ORIGIN_UNKNOWN
 from axon.store.protocols import LessonRepository
 
 CorpusEntry = dict[str, Any]
@@ -100,6 +103,11 @@ async def seed_corpus(
 
         if existing is None:
             results.append(await record(**kwargs))
+            continue
+
+        if existing.mistake.startswith(ORIGIN_UNKNOWN):
+            # a legacy lesson, adopted: read-only under the guard of 0013 (Fase 3)
+            results.append(f"lesson {existing.id} has no declared origin (read-only), skipped.")
             continue
 
         if _unchanged(existing, kwargs):
