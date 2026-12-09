@@ -292,7 +292,10 @@ def test_a_dump_restored_as_the_migrate_role_matches_its_manifest(tmp_path, monk
             assert matched.exit_code == 0, matched.output
             assert f"RESTORE MATCH {len(manifest['tables'])} tables" in matched.stdout
 
-            asyncio.run(execute(restored, "DELETE FROM decisions WHERE id = 'dec-950'"))
+            # dec-950 is a legacy row, kept read-only by a trigger; the admin bypasses it
+            # to damage the copy on purpose.
+            asyncio.run(execute(restored, "SET session_replication_role = replica;"
+                                " DELETE FROM decisions WHERE id = 'dec-950'"))
             differs = invoke(check, db.env())
             assert differs.exit_code == 1
             assert differs.stdout.splitlines() == ["DIFFERS public.decisions"]
