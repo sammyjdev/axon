@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
-import ipaddress
 import os
 import subprocess
 from collections import Counter
@@ -22,15 +21,6 @@ import typer
 
 from axon.cli.store_errors import StoreErrorGroup
 from axon.identity import IdentityMissingError, displayed_identity_path, load_identity
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 class _ScopeGroup(StoreErrorGroup):
@@ -245,7 +235,9 @@ def serve_http(
         "yes",
         "on",
     }
-    if not _is_loopback(host) and not token and not allow_unauthenticated and not env_allow:
+    from axon.mcp.http import is_loopback
+
+    if not is_loopback(host) and not token and not allow_unauthenticated and not env_allow:
         typer.echo(
             f"Refusing to bind to non-loopback host '{host}' without authentication. "
             "Set AXON_HTTP_TOKEN, or pass --allow-unauthenticated "

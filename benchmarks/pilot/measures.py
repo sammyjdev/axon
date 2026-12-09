@@ -194,15 +194,36 @@ def machine(watch: list[dict[str, Any]], report: dict[str, Any] | None) -> dict[
     return out
 
 
-def read_report(reports: Path, day: date) -> dict[str, Any] | None:
-    path = reports / f"daily-{day.isoformat()}.json"
+DUMP_AT = time(23, 30)  # axon-dump.timer, UTC
+DUMP_GRACE = timedelta(hours=1)
+
+
+def report_due(now: datetime) -> date:
+    """The UTC date of the newest daily report that must exist at `now`: the dump runs at
+    23:30 UTC and has one hour to write it."""
+    t = (now - DUMP_GRACE).astimezone(UTC)
+    return t.date() if t.time() >= DUMP_AT else t.date() - timedelta(days=1)
+
+
+def read_report(reports: Path, due: date) -> tuple[dict[str, Any] | None, str | None]:
+    """(the report of `due`, else the newest one; an alert or None). A missing or older
+    report is an alert: without it the partition rule sees nothing (Rita F1)."""
+    path = reports / f"daily-{due.isoformat()}.json"
     if not path.is_file():
         candidates = sorted(reports.glob("daily-*.json"))
-        path = candidates[-1] if candidates else path
+        if not candidates:
+            return None, "partition_report_missing"
+        path = candidates[-1]
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        report = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
+        return None, "partition_report_missing"
+    stamp = path.stem.removeprefix("daily-")
+    try:
+        stale = date.fromisoformat(stamp) < due
+    except ValueError:
+        stale = True
+    return report, (f"partition_report_stale {stamp}" if stale else None)
 
 
 # --- one day ----------------------------------------------------------------------------
@@ -272,7 +293,9 @@ def _native_r11(turns: list[Turn]) -> dict[str, Any] | None:
 
 def measure_day(day: int, turns: list[Turn], *, g9: datetime, switch: datetime | None,
                 reports: Path, trace_file: Path | None, app_asar_sha: str | None,
-                confirmed_miss: set[date], day0_sha: str | None) -> dict[str, Any]:
+                confirmed_miss: set[date], day0_sha: str | None,
+                now: datetime | None = None) -> dict[str, Any]:
+    """`now`: the time of a `watch` run; a `daily` run measures up to the end of the day."""
     start, end = window(day, g9)
     mine = [t for t in turns if start <= t.start < end]
     trace = read_trace(trace_file, start, end)
@@ -286,7 +309,7 @@ def measure_day(day: int, turns: list[Turn], *, g9: datetime, switch: datetime |
         if turns_in or trace_in:
             phases[phase] = _phase_counts(turns_in, trace_in, infra)
     slots = deliveries(mine, scheduled(start, end))
-    report = read_report(reports, (end - timedelta(seconds=1)).astimezone(BRT).date())
+    report, report_alert = read_report(reports, report_due(min(now or end, end)))
     out: dict[str, Any] = {
         "day": day, "window": [start.isoformat(), end.isoformat()],
         "phases": phases,
@@ -309,6 +332,8 @@ def measure_day(day: int, turns: list[Turn], *, g9: datetime, switch: datetime |
                   and d.at.astimezone(BRT).date() not in confirmed_miss]
         out["missing_routine_turns"] = len(missed)
     stop, reasons, alerts = rules(out, mine, watch, slots)
+    if report_alert:
+        alerts.append(report_alert)
     out["stop"], out["reasons"] = stop, reasons
     out["alert"], out["alerts"] = bool(alerts), alerts
     out["reset"] = bool(day >= 1 and day0_sha and app_asar_sha and app_asar_sha != day0_sha)

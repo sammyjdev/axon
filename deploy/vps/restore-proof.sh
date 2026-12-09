@@ -139,8 +139,10 @@ as_postgres dropdb "$DB" || fail 6 dropdb
 rm -rf "$WORK"
 echo "PASS 6"
 
-# step 7
-if [ -n "$local_sha" ]; then
-    echo "$local_sha" > "$MARKER"
+# step 7: the marker names the dump that was restored (Rita F2). When the newest local
+# manifest is newer than the borg archive, a later run proves that one too.
+echo "$proof_sha" > "$MARKER"
+if [ -n "$local_sha" ] && [ "$local_sha" != "$proof_sha" ]; then
+    echo "note: the newest local dump (${local_sha:0:8}) is newer than the restored one"
 fi
 echo "RESTORE PROOF PASS ${proof_sha:0:8}"

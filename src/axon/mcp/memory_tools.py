@@ -3,7 +3,7 @@
 - `axon_recall(query, limit=5)`: memories of `openbot-<AXON_AGENT>` sharing a word.
 - `axon_remember(text)`: store one memory, once per folded text.
 - `axon_forget(id)`: delete one memory of the project and partition.
-- `axon_health()`: the probe of the full server.
+- `axon_health()`: Postgres and the vault, as codes only: no message, no path.
 
 A failure is an error whose text is one closed code (`empty_text`, `not_found`,
 `schema_behind`, `partition_missing`, `timeout`, `unknown_tool`, ...): no message of the
@@ -12,6 +12,7 @@ store, the database or the caller's text reaches the client or the log.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -128,4 +129,17 @@ async def axon_forget(id: str) -> str:  # noqa: A002 - the contract's argument n
     return f"forgotten {id}"
 
 
-mcp.tool(name="axon_health")(full.axon_health)
+# reads no item: it probes Postgres and looks for the vault, so it runs without a partition
+@mcp.tool(name="axon_health")
+@traced_tool(risk="read", touches_items=False, name="axon_health")
+async def axon_health() -> str:
+    """Report the health of AXON: Postgres and the vault. Codes only (Rita F4): the full
+    server's probe text can hold a database message or the vault path."""
+    lines = ["# AXON health"]
+    try:
+        await asyncio.wait_for(full._probe_postgres(), timeout=2.0)  # noqa: SLF001
+        lines.append("- postgres: ok")
+    except Exception as exc:  # noqa: BLE001 - reported as a closed code
+        lines.append(f"- postgres: down ({error_code(exc)})")
+    lines.append("- vault: found" if full.discover_vault() else "- vault: not found")
+    return "\n".join(lines)

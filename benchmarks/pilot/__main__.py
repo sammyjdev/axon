@@ -5,7 +5,8 @@
 - `verdict`: the mode rule and gate 5 on the day files; `veredito.json` and `veredito.md`.
 
 Exit codes: 0 nothing to report; 10 stop; 11 reset (the OpenBot app changed); 12 day 0
-misses a scheduled delivery (`missing_routine_turns`); 13 alert. Outputs hold numbers,
+misses a scheduled delivery (`missing_routine_turns`); 13 alert (memory, RAM, or the daily
+report missing or stale). Outputs hold numbers,
 codes and times only: no text of a transcript, a memory or an item (crit 33).
 """
 
@@ -15,7 +16,7 @@ import argparse
 import hashlib
 import json
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -49,14 +50,15 @@ def _day0_sha(out: Path) -> str | None:
     return json.loads(path.read_text(encoding="utf-8"))["version"]["app_asar_sha256"]
 
 
-def _measure(args: argparse.Namespace, day: int) -> dict[str, Any]:
+def _measure(args: argparse.Namespace, day: int, now: datetime | None = None
+             ) -> dict[str, Any]:
     turns = read_turns(args.transcripts.glob("*.jsonl"))
     return measures.measure_day(
         day, turns, g9=parse_ts(args.g9),
         switch=parse_ts(args.switch) if args.switch else None,
         reports=args.reports, trace_file=args.trace, app_asar_sha=_sha256(args.app_asar),
         confirmed_miss={date.fromisoformat(d) for d in getattr(args, "confirmed_miss", [])},
-        day0_sha=_day0_sha(args.out))
+        day0_sha=_day0_sha(args.out), now=now)
 
 
 def _flags(args: argparse.Namespace, today: dict[str, Any]) -> None:
@@ -132,7 +134,7 @@ def watch(args: argparse.Namespace) -> int:
     now = parse_ts(args.now) if args.now else measures.now_utc()
     first = measures.day_one(parse_ts(args.g9))
     day = max(1, (now - first) // timedelta(days=1) + 1)
-    result = _measure(args, day)
+    result = _measure(args, day, now)
     state = {"ts": now.isoformat(), "day": day, "stop": result["stop"],
              "reasons": result["reasons"], "alert": result["alert"],
              "alerts": result["alerts"], "reset": result["reset"]}

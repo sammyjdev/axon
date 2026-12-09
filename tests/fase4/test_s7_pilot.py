@@ -272,6 +272,35 @@ def test_watch_stops_on_a_client_row(tmp_path):
     assert state["day"] == 1 and state["reasons"] == ["rows_outside_personal 1"]
 
 
+def test_report_due_follows_the_dump_timer():
+    """The dump runs at 23:30 UTC; a report is due one hour later (Rita F1)."""
+    assert measures.report_due(at("2027-01-05T03:00:00+00:00")).isoformat() == "2027-01-04"
+    assert measures.report_due(at("2027-01-05T00:29:00+00:00")).isoformat() == "2027-01-03"
+    assert measures.report_due(at("2027-01-05T00:31:00+00:00")).isoformat() == "2027-01-04"
+
+
+def test_a_missing_daily_report_is_an_alert_not_silence(tmp_path):
+    common, out, _ = _setup(tmp_path)
+    reports = Path(common[common.index("--reports") + 1])
+    (reports / "daily-2027-01-04.json").unlink()
+    assert main(["daily", "--day", "1", *common]) == 13
+    day1 = json.loads((out / "dia-01.json").read_text(encoding="utf-8"))
+    assert day1["alerts"] == ["partition_report_missing"] and day1["stop"] is False
+
+
+def test_a_stale_daily_report_is_an_alert(tmp_path):
+    common, out, _ = _setup(tmp_path)
+    reports = Path(common[common.index("--reports") + 1])
+    (reports / "daily-2027-01-04.json").rename(reports / "daily-2027-01-02.json")
+    assert main(["daily", "--day", "1", *common]) == 13
+    day1 = json.loads((out / "dia-01.json").read_text(encoding="utf-8"))
+    assert day1["alerts"] == ["partition_report_stale 2027-01-02"]
+    # the watch at noon of day 1 expects the report of day 0 (2027-01-03), not older
+    assert main(["watch", "--now", "2027-01-04T12:00:00-03:00", *common]) == 13
+    state = json.loads((out / "watch.json").read_text(encoding="utf-8"))
+    assert state["alerts"] == ["partition_report_stale 2027-01-02"]
+
+
 def test_no_text_leaves_the_meter(tmp_path):
     """Crit 33: the canary is in a user message, a recall result, a memory block and the
     reply; no 5-word run of it is in any output."""

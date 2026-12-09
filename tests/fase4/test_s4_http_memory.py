@@ -268,6 +268,31 @@ def test_remember_recall_forget_over_http(client):
     assert _call(client, "axon_recall", {"query": "digest"}) == (False, "no memories matching")
 
 
+def test_health_over_http_tells_no_database_message_or_vault_path(client, monkeypatch):
+    """Rita F4: the memory profile reports codes, never the probe's text or a path."""
+    import axon.mcp.server as full
+
+    class Refused(Exception):
+        sqlstate = "28P01"
+
+    async def down() -> None:
+        raise Refused(f"password authentication failed for user {CANARY}")
+
+    monkeypatch.setattr(full, "_probe_postgres", down)
+    monkeypatch.setattr(full, "discover_vault", lambda: f"/srv/{CANARY}/vault")
+    error, text = _call(client, "axon_health", {})
+    assert not error and CANARY not in text and "/srv" not in text
+    assert "- postgres: down (sqlstate_28P01)" in text and "- vault: found" in text
+
+    async def up() -> None:
+        return None
+
+    monkeypatch.setattr(full, "_probe_postgres", up)
+    monkeypatch.setattr(full, "discover_vault", lambda: None)
+    text = _call(client, "axon_health", {})[1]
+    assert "- postgres: ok" in text and "- vault: not found" in text
+
+
 def test_a_bad_argument_is_invalid_arguments_without_the_value(client):
     error, text = _call(client, "axon_recall", {"query": CANARY, "limit": CANARY})
     assert (error, text) == (True, "invalid_arguments")
