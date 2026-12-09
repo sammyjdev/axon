@@ -5,14 +5,13 @@ Kept under `axon/store/`, the only place a database driver is imported.
 
 from __future__ import annotations
 
-import asyncpg
-
 from axon.store import pg_migrations
 
 
 async def migrate(dsn: str, *, owner_role: str | None, app_role: str | None) -> list[str]:
-    """`axon db migrate`: the versions applied (crit 1, 3)."""
-    con = await asyncpg.connect(dsn)
+    """`axon db migrate`: the versions applied (crit 1, 3). The reads before the first
+    file are made as the owner too, since the migrate role reads nothing on its own."""
+    con = await pg_migrations.owner_connect(dsn)
     try:
         return await pg_migrations.migrate_as_owner(
             con, owner_role=owner_role, app_role=app_role)

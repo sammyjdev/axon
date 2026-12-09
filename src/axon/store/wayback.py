@@ -15,6 +15,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import asyncpg
 
+from axon.store import pg_migrations
+
 WAYBACK_DIR = Path(__file__).parent / "migrations" / "wayback"
 
 ITEM_TABLES = (
@@ -89,7 +91,7 @@ async def way_back(
         name = "0013_read_only" if mode == "read-only" else "0013_full"
     else:
         raise WayBackRefused(1, "way_back_unknown")
-    con = await asyncpg.connect(dsn)
+    con = await pg_migrations.owner_connect(dsn)
     try:
         if version == "0013" and await _applied(con, "0014_adopt_definer"):
             raise WayBackRefused(5, "way_back_order: run axon db way-back 0014 first")

@@ -228,7 +228,16 @@ def test_adoption_goes_through_the_definer_function(migrated, monkeypatch):
         return await real(*args, **kwargs)
 
     monkeypatch.setattr(adoption, "_adopt_by_function", spy)
-    env = db.env(AXON_MIGRATE_ON_OPEN="0")
+    from tests._store_helpers import fresh_database
+
+    with fresh_database() as lessons:
+        _adopt_through_the_cli(db, used, lessons)
+
+
+def _adopt_through_the_cli(db, used: list, lessons: str) -> None:
+    """adopt-legacy as the migrate role, the legacy lessons in a database of their own
+    (the Fase 3 route of a store with no `lessons_location`)."""
+    env = db.env(AXON_MIGRATE_ON_OPEN="0", AXON_LESSONS_PG_URL=lessons)
     result = invoke(["partition", "adopt-legacy", "--partition", "personal",
                      "--project", "pessoal"], env, input="personal\n")
     assert result.exit_code == 0, result.output
