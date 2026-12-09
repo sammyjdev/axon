@@ -280,3 +280,34 @@ jobs:
             echo "=== Server log ===" >&2
             cat /tmp/axon-http.log >&2
           fi
+
+  # Fase 4 (crit 26): the server kit's shell scripts.
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: shellcheck deploy/vps
+        run: shellcheck -x -P SCRIPTDIR deploy/vps/*.sh deploy/vps/axonctl deploy/vps/ci/*.sh
+
+  # Fase 4 (crit 28): the kit for real, as root, on a disposable ubuntu-24.04 VM, in the
+  # G-ops order: packages, Postgres config, users and roles, prepare, unit checks, the
+  # rehearsal, a credential made here and never printed, activate, MCP over HTTP, restarts,
+  # dump, borg, restore proof, watch, export, rollback and a second run of each script.
+  vps-kit:
+    name: vps-kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: the kit, as root
+        run: sudo bash deploy/vps/ci/vps-kit.sh "$GITHUB_WORKSPACE"

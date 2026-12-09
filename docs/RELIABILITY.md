@@ -38,6 +38,29 @@ Read every number with its condition. Most of them come from local proofs of con
 
 How phase 0 is tested: the 9 CI jobs on the pull request; `tests/store/test_lesson_search_tie_break.py`, which loads the same lessons into two fresh databases in opposite order, with new ids, and expects the same top 5; and, for the PoC, a check that loads the 100k base twice and compares the top 5 and the V2 package of 95 questions.
 
+## Phase 4: the self-hosted pilot
+
+Built in the chain 20261219-axon-fase4 (not merged when written); the steps on the server are
+in [DEPLOY-VPS.md](DEPLOY-VPS.md).
+
+- **Scope:** one agent, partition `personal`, every item with a declared origin
+  (`AXON_AGENT`). The service runs with `AXON_PARTITION=personal` fixed in its unit; the
+  import passes a triage of the operator before anything is written.
+- **The token does not separate agents:** the agents of the host share one OS user, and a
+  process of that user can read the token or reach the socket. The per-agent credential of
+  slice 4 is therefore not met here; this is a written exception for this one-agent pilot,
+  not a property of the product.
+- **D6, no model on the capture path:** `axon_remember` stores the text as received (up to
+  the summary limit), and the import stores the text read literally from the transcripts.
+  No model inside AXON reads, rewrites or classifies an item on the way in; the R11 count
+  and the triage scan are fixed rules.
+- **When a forgotten item is gone:** `axon_forget` and `axon forget` delete the row at once,
+  so no tool returns it. It stays in the nightly dumps of `/var/backups/axon` until the 7
+  newest pairs no longer hold it (7 days), and in the borg archives until the end of the
+  7 daily / 4 weekly / 6 monthly retention (up to about 6 months).
+- **How it is tested:** the `pg` tests of `tests/fase4/` on every CI run, and the job
+  `vps-kit`, which runs the server kit for real as root on a disposable VM.
+
 ## Order compared with the roadmap
 
 The phase order above is not the slice order of [ROADMAP.md](ROADMAP.md). I-01 validity and conflict (phase 1) and I-03 consolidation (phase 2) belong to slice 6 there ("consolidate, replace and expire memories"), and here they come before slice 4 (phase 3). The reason: gate 2 measures whether AXON adds value next to an existing agent memory, and that answer decides how much of slices 4 and 5 is worth building. This is a proposal, recorded as a row of "Proposed changes to the earlier items" in the roadmap; the slice list there is unchanged.

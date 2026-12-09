@@ -1,0 +1,8 @@
+# /etc/axon/identity.toml: the store of this VPS holds only `personal` items (Fase 4).
+version = 1
+store = "default"
+declared_at = "__DECLARED_AT__"
+
+[gates]
+restricted_root = "none"
+work_projects = []

@@ -1,0 +1,5 @@
+# /etc/axon/axon.toml (Fase 4). `validity_labels` is set by
+# `install-axon.sh --validity-labels on|off`, from criteria 10 and 11.
+[recall]
+abstention = false
+validity_labels = __VALIDITY_LABELS__

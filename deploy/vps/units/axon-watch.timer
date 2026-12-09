@@ -1,0 +1,10 @@
+[Unit]
+Description=AXON pilot watch, every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+Persistent=true
+Unit=axon-watch.service
+
+[Install]
+WantedBy=timers.target

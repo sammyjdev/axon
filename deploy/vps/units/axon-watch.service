@@ -1,0 +1,15 @@
+# One line of numbers per run (Fase 4, crit 27): service states, restarts, memory, versions.
+[Unit]
+Description=AXON pilot watch (numbers only)
+
+[Service]
+Type=oneshot
+User=axon
+Group=axon
+UMask=0027
+ExecStart=/opt/axon/src/deploy/vps/axon-watch.sh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/axon/reports
