@@ -26,7 +26,7 @@ What lands on the server (Landing doors 1 to 6 of the plan):
 | G-0 Merge | Merge the pull request on GitHub | operator | `git ls-remote https://github.com/sammyjdev/axon refs/heads/master` = `$M` |
 | G-1 Code and Postgres | `sudo git clone https://github.com/sammyjdev/axon /opt/axon/src && sudo git -C /opt/axon/src checkout --detach "$M"`<br>`sudo apt-get install -y postgresql-16 postgresql-16-pgvector`<br>`sudo /opt/axon/src/deploy/vps/postgres-config.sh` | operator (sudo) | `sudo git -C /opt/axon/src rev-parse HEAD` = `$M`; `sudo -u postgres psql -Atc "SHOW listen_addresses"` -> empty; `ss -ltn \| grep -c ':5432'` -> 0; `systemctl show postgresql@16-main -p MemoryMax` -> `MemoryMax=536870912` |
 | G-2 Users and roles | `sudo /opt/axon/src/deploy/vps/users-roles.sh` | operator (sudo) | `getent passwd axon axon-migrate` -> 2 lines with `nologin`; `sudo -u postgres psql -Atc "SELECT rolname, rolsuper, rolcanlogin, rolbypassrls, rolcreaterole, rolcreatedb FROM pg_roles WHERE rolname LIKE 'axon%' ORDER BY 1"` -> `axon_app\|f\|t\|f\|f\|f`, `axon_migrate\|f\|t\|f\|f\|f`, `axon_owner\|f\|f\|f\|f\|f`; owner of the database `axon` = `axon_owner` |
-| G-2b Prepare, no migration, nothing started | `sudo /opt/axon/src/deploy/vps/install-axon.sh --stage prepare --validity-labels on` (or `off`, from criteria 10 and 11 in the chain's STATE.md) | operator (sudo) | `sudo -u axon /opt/axon/venv/bin/axon --help` -> exit 0; `systemctl is-enabled axon-mcp` -> `disabled`; `sudo -u axon-migrate /opt/axon/bin/axonctl db status` -> `applied 0, pending 14` |
+| G-2b Prepare, no migration, nothing started | `sudo /opt/axon/src/deploy/vps/install-axon.sh --stage prepare --validity-labels off` (off: criterion 11 failed, see "Validity labels stay off") | operator (sudo) | `sudo -u axon /opt/axon/venv/bin/axon --help` -> exit 0; `systemctl is-enabled axon-mcp` -> `disabled`; `sudo -u axon-migrate /opt/axon/bin/axonctl db status` -> `applied 0, pending 14` |
 | G-3 Migration rehearsal (heavy load 1) | The coordinator creates the heavy-load lock and the window. The operator runs:<br>`sudo /opt/axon/src/deploy/vps/rehearse-migration.sh --lock /var/lib/openbot/OpenBot/Shared/cadeias/20261219-axon-fase4/locks/pesado-ok`<br>The script drops `axon_rehearsal` at the end; that is part of this "go" | operator (sudo); coordinator (lock) | `REHEARSAL PASS 10/10`; `sudo cat /var/lib/axon/.rehearsal-pass` = `$M`; `axon_rehearsal` absent from `pg_database`. The coordinator removes the lock and closes the window |
 | G-4 Token (once) and activation | `sudo sh -c 'umask 077; mkdir -p /etc/credstore.encrypted; test -e /etc/credstore.encrypted/axon-mcp-token \|\| openssl rand -hex 32 \| systemd-creds encrypt --name=axon-mcp-token - /etc/credstore.encrypted/axon-mcp-token'`<br>`sudo /opt/axon/src/deploy/vps/install-axon.sh --stage activate` | operator (sudo) | `sudo -u axon-migrate /opt/axon/bin/axonctl db status` -> `applied 14, pending 0`, no grant missing; `systemctl is-active axon-mcp` -> `active`; `ss -ltn \| grep 8766` -> only `127.0.0.1:8766`; `curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8766/mcp` -> `401`; `memory.current` of `axon-mcp` < 201326592; `systemctl list-timers axon-watch.timer` -> active |
 | G-5 App in OpenBot and failure test | 1. The operator shows the token only in their own terminal, `sudo systemd-creds decrypt /etc/credstore.encrypted/axon-mcp-token -`, then runs `clear`. In Marketplace, Apps, they add the app `axon`: HTTP, `http://127.0.0.1:8766/mcp`, header `Authorization` = `Bearer ` followed by the token.<br>2. Temporary access for the coordinator only; it calls `axon_health` and records the time.<br>3. `sudo systemctl stop axon-mcp`; the coordinator calls `axon_health` again and records the error and the time.<br>4. `sudo systemctl start axon-mcp`; the coordinator calls again.<br>5. The coordinator turns the app off with `openbot.save_mcp_server`, checks with `openbot.list_mcp_servers`, and turns it on again.<br>6. The operator removes the coordinator's access | operator (sudo); coordinator | `openbot.test_mcp_server` with `axon` -> 4 tools. Step 2 ok; step 3 an error within 60 s and the turn goes on; step 4 ok with no manual reconnect; step 5 off, then on. Any failure: the pilot (G-9) does not start |
@@ -94,3 +94,21 @@ python -m benchmarks.pilot verdict --out piloto/ --answer-completar nao --answer
   Without an answer of the operator for a phase, gate 5 is `pendente`.
 - Exit codes: 0 nothing; 10 stop; 11 reset (`app.asar` changed from day 1); 12 day 0
   misses a scheduled delivery (`missing_routine_turns`); 13 alert (memory `high` or RAM).
+
+## Validity labels stay off
+
+`[recall] validity_labels` is off by default and in this kit: `install-axon.sh` writes
+`validity_labels = false` unless its `--validity-labels` option is `on`, and no G-ops step or CI job
+passes `on`. The Fase 4 plan turns it on only when criteria 10 and 11 both pass (Q5).
+Criterion 11 failed twice (Q-M3, recorded as failed, no third try):
+
+| Run | Rules sha | Templates | Seed | Same-fact rate (gate <= 0.05) |
+| --- | --- | --- | --- | --- |
+| 1 | be0cdd15 | 12 by Vera (sha 550df09b) | m3-entnum-20261219 | 20/60 = 0.333 (Wilson UB95 0.459) |
+| 2 | 7593d369 | 16 by Vera (sha 1e5d6415) | m3-entnum-20261219-b | 50/80 = 0.625 (Wilson UB95 0.723) |
+
+The measured limit: two facts that differ only in the number naming an entity ("Worker 3"
+and "Worker 4") are read as one fact, and the older is labelled superseded, unless the noun
+is in the closed `ENTITY_WORDS` list of `validity/facts.py` or the number follows `#`. A
+closed list did not reach blind templates. Criterion 10 passes (all Q4 gates on the frozen
+M3, both rules shas). A structural rule is a chain of its own.

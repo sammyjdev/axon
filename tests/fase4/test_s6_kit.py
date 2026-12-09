@@ -231,3 +231,14 @@ def test_no_document_says_axon_may_hold_client_or_employer_data():
     pattern = re.compile(r"(may|can|will) (hold|store|keep) (client|employer)", re.I)
     hits = [p.name for p in (ROOT / "docs").rglob("*.md") if pattern.search(p.read_text())]
     assert hits == []
+
+
+def test_no_step_turns_the_validity_labels_on():
+    """Q-M3: criterion 11 failed, so the flag stays off in the kit, the G-ops and CI."""
+    install = (KIT / "install-axon.sh").read_text(encoding="utf-8")
+    assert "\nLABELS=off\n" in install
+    for path in (ROOT / "docs" / "DEPLOY-VPS.md", KIT / "ci" / "vps-kit.sh",
+                 ROOT / ".github" / "workflows" / "ci.yml"):
+        text = path.read_text(encoding="utf-8")
+        assert "--validity-labels on" not in text, path
+        assert "validity_labels = true" not in text, path
