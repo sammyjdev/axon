@@ -29,12 +29,12 @@ def no_database(monkeypatch):
     monkeypatch.setattr(asyncpg, "create_pool", refuse)
 
 
-def _invoke(args, env=None, input=None):
+def _invoke(args, environ=None, input=None):
     from typer.testing import CliRunner
 
     from axon.__main__ import app
 
-    return CliRunner().invoke(app, args, env=env, input=input)
+    return CliRunner().invoke(app, args, env=environ, input=input)
 
 
 # --- R11 (crit 25) ----------------------------------------------------------------------
@@ -193,7 +193,7 @@ def _jsonl(path: Path, items: list[dict]) -> Path:
 def test_import_refuses_another_origin(tmp_path, no_database):
     file = _jsonl(tmp_path / "m.jsonl", [{"id": "m-1", "text": "x", "created_at": None}])
     result = _invoke(["import", "openbot-memories", "--agent", "nora", str(file)],
-                     env={"AXON_AGENT": "nora"})
+                     environ={"AXON_AGENT": "nora"})
     assert result.exit_code == 1 and "wrong_origin" in result.stderr
 
 
@@ -207,7 +207,7 @@ def test_the_check_prints_for_the_triage_and_writes_nothing(tmp_path, no_databas
     local.write_text("acme\n", encoding="utf-8")
     result = _invoke(["import", "openbot-memories", "--agent", "nora", "--check",
                       "--terms", str(TERMS), "--terms", str(local), "--exclude-id", "m-2",
-                      str(file)], env={"AXON_AGENT": "import-openbot"})
+                      str(file)], environ={"AXON_AGENT": "import-openbot"})
     assert result.exit_code == 0, result.output
     out = result.stdout
     assert f"m-1 {sha8('O cliente ACME pediu o relatório')}: O cliente ACME pediu" in out
@@ -254,9 +254,9 @@ def test_rotation_keeps_the_seven_newest_complete_pairs(tmp_path):
 def test_the_password_never_goes_on_the_command_line():
     from axon.store.dump import _libpq, with_database
 
-    target, env = _libpq("postgresql://u:s3cr3t-value@db.example:5433/axon?sslmode=disable")
+    target, env = _libpq("postgresql://u:s3cr3t-value@db.example:6543/axon?sslmode=disable")
     assert "s3cr3t-value" not in target and env == {"PGPASSWORD": "s3cr3t-value"}
-    assert target == "postgresql://u@db.example:5433/axon?sslmode=disable"
+    assert target == "postgresql://u@db.example:6543/axon?sslmode=disable"
     socket, none = _libpq("postgresql://axon_app@/axon?host=/var/run/postgresql")
     assert none == {} and "host=%2Fvar%2Frun%2Fpostgresql" in socket
     assert with_database("postgresql://u@h/axon", "axon_restore_test") \

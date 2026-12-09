@@ -173,8 +173,13 @@ def test_r11_counts_only_numbers_of_the_partition(dsn, monkeypatch):
 # --- dump and restore (crit 20, 21) -----------------------------------------------------
 
 
+# The server is Postgres 16; a newer client writes settings 16 refuses
+# (`SET transaction_timeout`), as on the runner, whose default client is newer. The VPS has 16.
+PG16_BIN = Path("/usr/lib/postgresql/16/bin")
+
+
 def _tool(name: str) -> str:
-    found = shutil.which(name)
+    found = str(PG16_BIN / name) if (PG16_BIN / name).is_file() else shutil.which(name)
     assert found, f"{name} is needed on the runner"
     return found
 
@@ -218,6 +223,8 @@ def _remember_as(db, monkeypatch, partition: str, text: str) -> None:
 def test_a_dump_restored_as_the_migrate_role_matches_its_manifest(tmp_path, monkeypatch):
     pg_restore = _tool("pg_restore")
     _tool("pg_dump")
+    if PG16_BIN.is_dir():
+        monkeypatch.setenv("PATH", f"{PG16_BIN}{os.pathsep}{os.environ['PATH']}")
     with roles_database() as db:
         assert invoke(["db", "migrate"], db.env()).exit_code == 0
         asyncio.run(_seed(db, monkeypatch))
