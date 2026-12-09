@@ -65,4 +65,6 @@ async def test_failing_tool_emits_error_record_and_reraises(
     records = trace_store.load_all()
     assert [r.stage for r in records] == ["invoke", "error"]
     assert records[1].payload["error_type"] == "RuntimeError"
-    assert records[1].payload["error_msg"] == "db unavailable"
+    # Fase 4 (crit 18): the trace holds a closed code, never the message
+    assert "error_msg" not in records[1].payload
+    assert records[1].payload["error_code"] == "error"

@@ -1,0 +1,3 @@
+# The build backend of axon-context-mcp: installed from the lock, then the package is
+# built with --no-build-isolation so nothing unhashed is fetched.
+hatchling

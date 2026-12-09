@@ -1,0 +1,11 @@
+# Before borgmatic.timer (00:00-03:00 UTC), so each borg archive holds the day's dump.
+[Unit]
+Description=AXON database dump, daily at 23:30 UTC
+
+[Timer]
+OnCalendar=*-*-* 23:30:00 UTC
+Persistent=true
+Unit=axon-dump.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# axonctl <axon arguments> (Fase 4, crit 26): `axon` with the environment of /etc/axon/axon.env
+# and the database role of the OS user that runs it:
+#   axon         -> axon_app (the service's role: DML only)
+#   axon-migrate -> axon_migrate, with AXON_OWNER_ROLE=axon_owner and AXON_APP_ROLE=axon_app
+# Both by peer through the Unix socket: no password exists. An AXON_AGENT set by the caller
+# is kept (the import runs as import-openbot). AXON_DB picks one of the three databases.
+set -euo pipefail
+
+ENV_FILE=${AXONCTL_ENV:-/etc/axon/axon.env}
+AXON=${AXONCTL_AXON:-/opt/axon/venv/bin/axon}
+caller_agent=${AXON_AGENT-}
+db=${AXON_DB:-axon}
+
+case "$db" in
+    axon|axon_rehearsal|axon_restore_test) ;;
+    *) echo "axonctl: database_refused $db" >&2; exit 3 ;;
+esac
+case "$(id -un)" in
+    axon) role=axon_app ;;
+    axon-migrate) role=axon_migrate ;;
+    *) echo "axonctl: run as axon or axon-migrate" >&2; exit 2 ;;
+esac
+
+set -a
+# shellcheck source=etc/axon.env
+. "$ENV_FILE"
+set +a
+if [ -n "$caller_agent" ]; then
+    export AXON_AGENT="$caller_agent"
+fi
+if [ "$role" = axon_migrate ]; then
+    export AXON_OWNER_ROLE=axon_owner AXON_APP_ROLE=axon_app
+else
+    unset AXON_OWNER_ROLE AXON_APP_ROLE
+fi
+export AXON_PG_URL="postgresql://${role}@/${db}?host=/var/run/postgresql"
+exec "$AXON" "$@"

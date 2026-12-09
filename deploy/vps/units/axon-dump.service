@@ -1,0 +1,19 @@
+# The nightly dump of the AXON database (Fase 4, crit 20; door 6): one snapshot pair in
+# /var/backups/axon, the 7 newest kept, and the daily report of counts.
+[Unit]
+Description=AXON database dump with manifest
+Wants=postgresql@16-main.service
+After=postgresql@16-main.service
+
+[Service]
+Type=oneshot
+User=axon
+Group=axon
+UMask=0027
+EnvironmentFile=/etc/axon/axon.env
+ExecStart=/opt/axon/venv/bin/axon db dump --out /var/backups/axon
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/axon /var/backups/axon

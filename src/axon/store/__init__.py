@@ -1,6 +1,6 @@
 """AXON's stores. Everything outside this package reaches them through `open_store`."""
 
-from axon.store.errors import StoreSchemaTooNew
+from axon.store.errors import StoreSchemaBehind, StoreSchemaTooNew
 from axon.store.opening import (
     Store,
     close_process_store,
@@ -13,6 +13,7 @@ from axon.store.opening import (
 
 __all__ = [
     "Store",
+    "StoreSchemaBehind",
     "StoreSchemaTooNew",
     "close_process_store",
     "open_process_store",

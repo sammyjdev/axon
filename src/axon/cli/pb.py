@@ -30,7 +30,7 @@ from axon.identity import (
     restricted_root_is_configured,
     write_identity,
 )
-from axon.store.errors import schema_too_new
+from axon.store.errors import schema_refusal
 
 app = typer.Typer(
     name="axon",
@@ -297,7 +297,7 @@ def doctor(
             tag = "stale" if latest_dec_ts < stale_cutoff else "ok"
             presence_lines.append(f"- axon captures: {tag} (last {fmt_age(latest_dec_ts)})")
     except Exception as exc:
-        if schema_too_new(exc):
+        if schema_refusal(exc):
             raise
         presence_lines.append(f"- axon captures: error ({exc})")
 
@@ -889,7 +889,7 @@ def session_duplicates() -> None:
     try:
         groups = asyncio.run(_report())
     except Exception as exc:
-        if schema_too_new(exc) or isinstance(exc, provenance.ScopeRefused):
+        if schema_refusal(exc) or isinstance(exc, provenance.ScopeRefused):
             raise
         typer.echo(f"cannot reach the session store: {exc}", err=True)
         raise typer.Exit(1) from exc

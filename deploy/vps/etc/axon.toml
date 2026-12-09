@@ -1,0 +1,6 @@
+# /etc/axon/axon.toml (Fase 4). `validity_labels` is set by
+# `install-axon.sh --validity-labels on|off` (default off). It stays off: criterion 11
+# failed (docs/DEPLOY-VPS.md, "Validity labels stay off").
+[recall]
+abstention = false
+validity_labels = __VALIDITY_LABELS__

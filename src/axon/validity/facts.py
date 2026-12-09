@@ -51,6 +51,33 @@ UNITS = frozenset(
     }
 )  # fmt: skip
 
+# Fase 4, S3 (crit 9): a number that names an entity is part of the key, not a value: right
+# after "#", or after one of these words (folded), with one space at most. "PR #254" and
+# "PR #255" are two facts; "timeout 30 s" and "timeout 60 s" stay one.
+# The plan's list, then (Q-M2, Settled mid-build) general nouns that name a numbered thing,
+# pt-BR and English. Out on purpose: a day, a week, a product name ("node 20"): their number
+# is a value of one fact.
+ENTITY_WORDS = (
+    "pr", "issue", "fase", "phase", "porta", "port", "slice", "fatia", "item", "passo", "step",
+    "rodada", "round", "versao", "version", "dec", "adr",
+    # work items
+    "ticket", "chamado", "tarefa", "task", "epico", "epic", "story", "historia", "bug",
+    "incidente", "incident", "sprint", "milestone", "marco", "criterio", "criterion",
+    "requisito", "requirement", "pergunta", "question", "achado", "finding", "caso", "case",
+    "teste", "test", "regra", "rule", "portao", "gate", "cadeia", "chain", "etapa", "stage",
+    # software
+    "migracao", "migration", "release", "build", "job", "pipeline", "commit", "branch", "ramo",
+    "modulo", "module", "tabela", "table", "servidor", "server", "host", "cluster", "shard",
+    "particao", "partition", "sessao", "session", "ambiente", "environment",
+    # documents and things
+    "capitulo", "chapter", "secao", "section", "pagina", "page", "linha", "line", "anexo",
+    "appendix", "nota", "note", "pedido", "order", "fatura", "invoice", "contrato", "contract",
+    "projeto", "project", "lote", "batch", "sala", "room", "card", "cartao",
+)
+_ENTITY_BEFORE = re.compile(
+    r"(?:#|(?<![a-z0-9_])(?:" + "|".join(ENTITY_WORDS) + r")) ?$"
+)
+
 _UNIT = "|".join(re.escape(u) for u in sorted(UNITS, key=len, reverse=True))
 
 # One pass over the folded text. Order matters: an ISO date before a number; a number only when
@@ -83,13 +110,24 @@ class Fact:
     values: tuple[str, ...]
 
 
+def _names_entity(folded: str, start: int) -> bool:
+    """The number at `start` comes right after "#" or an entity word (crit 9)."""
+    return _ENTITY_BEFORE.search(folded[max(0, start - 12):start]) is not None
+
+
 def fact_of(text: str) -> Fact:
     tokens: list[str] = []
     values: list[str] = []
-    for m in _TOKEN.finditer(fold(text)):
+    folded = fold(text)
+    for m in _TOKEN.finditer(folded):
         if m.group("date") is not None:
             tokens.append(MASK)
             values.append(m.group("date"))
+            continue
+        if m.group("num") is not None and _names_entity(folded, m.start("num")):
+            tokens.append(m.group("num"))
+            if m.group("unit"):
+                tokens.append(m.group("unit"))
             continue
         if m.group("num") is not None:
             tokens.append(MASK)

@@ -7,7 +7,7 @@ from typing import Any
 import typer
 from typer.core import TyperGroup
 
-from axon.store.errors import schema_too_new
+from axon.store.errors import schema_refusal
 
 
 class StoreErrorGroup(TyperGroup):
@@ -15,7 +15,7 @@ class StoreErrorGroup(TyperGroup):
         try:
             return super().invoke(ctx)
         except Exception as exc:
-            found = schema_too_new(exc)
+            found = schema_refusal(exc)
             if found is None:
                 raise
             typer.echo(str(found), err=True)

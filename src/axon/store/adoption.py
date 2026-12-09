@@ -9,6 +9,11 @@ row, then updates the rows; the guard of 0013 accepts the change from NULL only 
 that row in the same transaction. The store goes first, the legacy lessons database
 second, with the same `adoption_id`; a run stopped between the two leaves the
 remaining lessons unreadable, and a second run with the same scope adopts them.
+
+Fase 4 (crit 5, door 3): WHERE `AXON_OWNER_ROLE` is set, the store's adoption is the call
+of `provenance.adopt_legacy`, a SECURITY DEFINER function of the owner role that only the
+migrate role may execute; the app role, which cannot write `provenance.adoption`, gets
+42501. The function holds the same rules as this module.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from dataclasses import dataclass
 import asyncpg
 
 from axon.identity import require_identity
+from axon.store import pg_migrations
 
 #: Per item table, the SQL of the project a row belongs to; None: the table has none,
 #: so its rows are adopted only with `--unscoped`.
@@ -128,6 +134,12 @@ async def adopt(
     """In one transaction: the adoption row, then the scope's legacy rows set to
     `partition`. Returns the rows changed per table; nothing at all when there are none."""
     require_identity()
+    if os.environ.get("AXON_OWNER_ROLE", "").strip() and await con.fetchval(
+        "SELECT to_regprocedure($1)", ADOPT_FUNCTION
+    ) is not None:
+        return await _adopt_by_function(
+            con, adoption_id=adoption_id, partition=partition, scope=scope, user=user,
+            terminal=terminal)
     async with con.transaction():
         counts = await legacy_counts(con, scope, tables)
         if not any(counts.values()):
@@ -156,11 +168,29 @@ async def adopt(
         return changed
 
 
+ADOPT_FUNCTION = "provenance.adopt_legacy(text, text, boolean, uuid, text, text)"
+
+
+async def _adopt_by_function(
+    con: asyncpg.Connection, *, adoption_id: str, partition: str, scope: AdoptionScope,
+    user: str, terminal: str,
+) -> dict[str, int]:
+    """`provenance.adopt_legacy` (0014): one transaction, inside the function."""
+    import uuid
+
+    result = await con.fetchval(
+        "SELECT provenance.adopt_legacy($1, $2, $3, $4, $5, $6)::text",
+        partition, scope.project, scope.project is None, uuid.UUID(hex=adoption_id), user,
+        terminal,
+    )
+    return {table: int(n) for table, n in json.loads(result).items()}
+
+
 async def legacy_counts_at(
     dsn: str, scope: AdoptionScope, tables: tuple[str, ...] = tuple(PROJECT_OF)
 ) -> dict[str, int]:
     """`legacy_counts` on its own connection to `dsn`."""
-    con = await asyncpg.connect(dsn)
+    con = await pg_migrations.owner_connect(dsn)
     try:
         return await legacy_counts(con, scope, tables)
     finally:
@@ -169,7 +199,7 @@ async def legacy_counts_at(
 
 async def adopt_at(dsn: str, **kwargs) -> dict[str, int]:
     """`adopt` on its own connection to `dsn`: one database, one transaction."""
-    con = await asyncpg.connect(dsn)
+    con = await pg_migrations.owner_connect(dsn)
     try:
         return await adopt(con, **kwargs)
     finally:

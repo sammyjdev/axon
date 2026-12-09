@@ -1,0 +1,32 @@
+# AXON MCP over local HTTP (Fase 4, crit 12-19, 27; door 4). The token comes from the
+# encrypted credential `axon-mcp-token`, made once by the operator (G-4); never from a file
+# in /etc/axon. Bound to 127.0.0.1:8766 only.
+[Unit]
+Description=AXON memory MCP (streamable HTTP on 127.0.0.1:8766)
+Wants=postgresql@16-main.service
+After=postgresql@16-main.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=axon
+Group=axon
+UMask=0027
+EnvironmentFile=/etc/axon/axon.env
+Environment=AXON_MCP_TOKEN_FILE=%d/axon-mcp-token
+LoadCredentialEncrypted=axon-mcp-token
+ExecStart=/opt/axon/venv/bin/axon serve --transport http --host 127.0.0.1 --port 8766 --tools memory
+Restart=always
+RestartSec=5s
+MemoryHigh=192M
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/axon
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

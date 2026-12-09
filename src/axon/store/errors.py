@@ -15,6 +15,20 @@ class StoreSchemaTooNew(RuntimeError):
         self.code_version = code_version
 
 
+class StoreSchemaBehind(RuntimeError):
+    """The store has migrations pending and this process may not apply them
+    (`AXON_MIGRATE_ON_OPEN=0`, Fase 4 crit 2): nothing in it was read or written."""
+
+    code = "schema_behind"
+
+    def __init__(self, pending: list[str]) -> None:
+        super().__init__(
+            f"schema_behind: {len(pending)} migration(s) pending ({', '.join(pending)});"
+            " run: axon db migrate"
+        )
+        self.pending = list(pending)
+
+
 def schema_too_new(exc: BaseException | None) -> StoreSchemaTooNew | None:
     """The StoreSchemaTooNew that `exc` is or, as a group, holds."""
     if isinstance(exc, StoreSchemaTooNew):
@@ -22,6 +36,18 @@ def schema_too_new(exc: BaseException | None) -> StoreSchemaTooNew | None:
     if isinstance(exc, BaseExceptionGroup):
         for inner in exc.exceptions:
             found = schema_too_new(inner)
+            if found is not None:
+                return found
+    return None
+
+
+def schema_refusal(exc: BaseException | None) -> StoreSchemaTooNew | StoreSchemaBehind | None:
+    """The schema refusal (too new or behind) that `exc` is or, as a group, holds."""
+    if isinstance(exc, (StoreSchemaTooNew, StoreSchemaBehind)):
+        return exc
+    if isinstance(exc, BaseExceptionGroup):
+        for inner in exc.exceptions:
+            found = schema_refusal(inner)
             if found is not None:
                 return found
     return None

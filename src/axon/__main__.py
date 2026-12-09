@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
-import ipaddress
 import os
 import subprocess
 from collections import Counter
@@ -22,15 +21,6 @@ import typer
 
 from axon.cli.store_errors import StoreErrorGroup
 from axon.identity import IdentityMissingError, displayed_identity_path, load_identity
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 class _ScopeGroup(StoreErrorGroup):
@@ -170,11 +160,53 @@ def init(
 
 
 @app.command()
-def serve() -> None:
-    """Start the AXON MCP server (stdio transport)."""
-    from axon.mcp.server import main as mcp_main
+def serve(
+    transport: str = typer.Option("stdio", "--transport", help="stdio | http"),
+    host: str = typer.Option("127.0.0.1", "--host", help="http: a loopback address"),
+    port: int = typer.Option(8766, "--port", help="http: the TCP port"),
+    tools: str | None = typer.Option(None, "--tools", help="memory: only the 4 memory tools"),
+) -> None:
+    """Start the AXON MCP server: stdio by default; `--transport http` serves MCP streamable
+    HTTP, stateless, on a loopback host with the token of AXON_MCP_TOKEN_FILE (Fase 4)."""
+    if transport == "stdio":
+        if tools == "memory":
+            from axon.mcp.server import load_session_root
+            from axon.provenance import set_process_kind
 
-    mcp_main()
+            set_process_kind("serve")
+            load_session_root()
+            from axon.mcp.memory_tools import mcp as memory_mcp
+
+            memory_mcp.run()
+            return
+        if tools is not None:
+            typer.echo(f"unknown tool profile {tools}", err=True)
+            raise typer.Exit(1)
+        from axon.mcp.server import main as mcp_main
+
+        mcp_main()
+        return
+    if transport != "http":
+        typer.echo(f"unknown transport {transport}", err=True)
+        raise typer.Exit(1)
+    from axon.mcp import http
+    from axon.mcp.server import load_session_root
+    from axon.provenance import set_process_kind
+
+    try:
+        if not http.is_loopback(host):
+            raise http.ServeRefused(f"refusing non-loopback host {host}")
+        http.load_token()
+    except http.ServeRefused as refused:
+        typer.echo(str(refused), err=True)
+        raise typer.Exit(1) from None
+    set_process_kind("serve")
+    load_session_root()
+    try:
+        http.serve(host, port, tools)
+    except http.ServeRefused as refused:
+        typer.echo(str(refused), err=True)
+        raise typer.Exit(1) from None
 
 
 # Note: This bind guard cannot cover a direct `uvicorn axon.http.app:app` invocation,
@@ -203,7 +235,9 @@ def serve_http(
         "yes",
         "on",
     }
-    if not _is_loopback(host) and not token and not allow_unauthenticated and not env_allow:
+    from axon.mcp.http import is_loopback
+
+    if not is_loopback(host) and not token and not allow_unauthenticated and not env_allow:
         typer.echo(
             f"Refusing to bind to non-loopback host '{host}' without authentication. "
             "Set AXON_HTTP_TOKEN, or pass --allow-unauthenticated "
@@ -242,6 +276,29 @@ def serve_http(
         if error is None:
             raise
         raise error from None
+
+
+@app.command()
+def forget(
+    project: str = typer.Option(..., "--project", help="The project, e.g. openbot-nora"),
+    memory_id: str = typer.Option(..., "--id", help="The decision id to delete"),
+) -> None:
+    """Delete one memory (a decision of PROJECT in this process's partition). Prints
+    `forgotten <id>`, or `not_found` and exit 1 without saying whether the id exists
+    elsewhere (Fase 4, crit 17)."""
+    from axon.store import open_store
+    from axon.store.memory import MemoryError as Refused
+
+    async def _run() -> None:
+        async with open_store("default") as opened:
+            await opened.memory.forget(project, memory_id)
+
+    try:
+        asyncio.run(_run())
+    except Refused as refused:
+        typer.echo(refused.code, err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"forgotten {memory_id}")
 
 
 @app.command()
@@ -389,11 +446,21 @@ def status(
 
 @app.command()
 def export(
-    doc_type: str = typer.Argument(..., help="adr | architecture | summary"),
+    doc_type: str = typer.Argument(..., help="adr | architecture | summary | openbot-memories"),
     repo: str = typer.Option(None, "--repo", help="Repo name (default: cwd basename)"),
+    agent: str = typer.Option(None, "--agent", help="openbot-memories: the agent"),
+    origin: str = typer.Option(None, "--origin", help="openbot-memories: who wrote them"),
+    since: str = typer.Option(None, "--since", help="openbot-memories: ISO date or time"),
+    out: str = typer.Option(None, "--out", help="openbot-memories: a new file (0600)"),
 ) -> None:
-    """Export a repo's decisions to the Obsidian vault."""
+    """Export a repo's decisions to the Obsidian vault; or, with `openbot-memories`, an
+    agent's memories written since a time, as JSONL to a new 0600 file (Fase 4)."""
     require_identity_or_exit()
+    if doc_type == "openbot-memories":
+        from axon.cli.openbot import export_openbot_memories
+
+        export_openbot_memories(agent, origin, since, out)
+        return
     from datetime import date
 
     from axon.core.repo_identity import repo_identity
@@ -564,7 +631,14 @@ app.add_typer(pending_app, name="pending")
 app.add_typer(profile_app, name="profile")
 app.add_typer(session_app, name="session")
 
+from axon.cli.db import db_app  # noqa: E402
+from axon.cli.openbot import import_app, openbot_app, pilot_app  # noqa: E402
 from axon.consolidation.cli import consolidate_app  # noqa: E402
+
+app.add_typer(db_app, name="db")
+app.add_typer(openbot_app, name="openbot")
+app.add_typer(import_app, name="import")
+app.add_typer(pilot_app, name="pilot")
 
 app.add_typer(consolidate_app, name="consolidate")
 
