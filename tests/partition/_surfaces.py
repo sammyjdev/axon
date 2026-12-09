@@ -127,4 +127,5 @@ NO_ITEM = {
     # Fase 4
     "cli.db migrate": "applies migrations and grants; prints versions only",
     "cli.db status": "versions and grants of the database; prints no item",
+    "cli.db way-back": "drops a function, triggers and bookkeeping rows; counts only",
 }

@@ -62,9 +62,10 @@ in the separate area of migration 0012; the origin is never written, see docs/st
 `axon partition {adopt-legacy}` (`adopt-legacy --partition <p> (--project <name> | --unscoped)`, Fase 3: a
 person at a terminal gives the rows written before migration 0013 a partition; they stay
 read-only and every read marks them `[origin unknown]`, see docs/storage.md),
-`axon db {migrate,status}` (Fase 4: `migrate` applies the pending migrations as
+`axon db {migrate,status,way-back}` (Fase 4: `migrate` applies the pending migrations as
 `AXON_OWNER_ROLE` and the grants of `AXON_APP_ROLE`; `status` lists applied, pending and
-missing grants, exit 3 when any; see docs/storage.md, "Roles of the store").
+missing grants, exit 3 when any; `way-back 0014|0013 [--read-only|--full] --database <d>`
+runs a documented way back in one transaction; see docs/storage.md, "Roles of the store").
 
 Removed by dec-138: `search`, `sync`, `index-dev`, `index-vault`,
 `index-compare`, `index-prune-legacy`, `scan`, `ingest-vault`,

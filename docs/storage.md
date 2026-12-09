@@ -340,3 +340,21 @@ adoption_id, os_user, tty)`, `SECURITY DEFINER` with `search_path` fixed and `EX
 revoked from `PUBLIC`. With `AXON_OWNER_ROLE` set, `axon partition adopt-legacy` calls it:
 in one transaction it counts the legacy rows of the scope, writes the `provenance.adoption`
 row and sets their partition, with the rules above. The app role calling it gets 42501.
+
+### Ways back as commands
+
+After Fase 4 a way back on a server is a G-ops, run as the migrate role:
+
+```bash
+axon db way-back 0014 --database axon
+axon db way-back 0013 --read-only --database axon
+axon db way-back 0013 --full --database axon
+```
+
+Each runs its block in one transaction, as `AXON_OWNER_ROLE` when set. `0014` drops
+`provenance.adopt_legacy` and its `schema_version` row; no table or row changes. `0013`
+runs the block of "Code downgrade after 0013" (`src/axon/store/migrations/wayback/` holds
+the same text). The commands exit 3 before connecting when `--database` is not the DSN's
+database, 4 with `full_way_back_refused <table> <n>` when `--full` finds a partitioned row,
+and 5 with `way_back_order` when `0013` is asked while `0014` is applied: `0014` goes back
+first.
