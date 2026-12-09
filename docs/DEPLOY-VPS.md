@@ -73,3 +73,24 @@ The job `vps-kit` (`deploy/vps/ci/vps-kit.sh`) runs every script above as root o
 disposable GitHub `ubuntu-24.04` VM in this order, with a credential made in the job and
 never printed, a local borg repository, and a second run of each script that must print
 `unchanged`. The job `shellcheck` checks the scripts.
+
+## The pilot meter (`benchmarks.pilot`)
+
+Run by the builder from its clone, as routines (G-9 step 4); it reads files only and writes
+numbers only, never a text of a transcript, a memory or an item.
+
+```
+python -m benchmarks.pilot daily --day <n> --transcripts <agent transcripts> \
+  --reports /var/lib/axon/reports --trace /var/lib/axon/data/trace/records.jsonl \
+  --g9 <time of G-9> [--switch <time of G-10>] --app-asar <OpenBot app.asar> --out piloto/
+python -m benchmarks.pilot watch  <the same arguments, without --day>
+python -m benchmarks.pilot verdict --out piloto/ --answer-completar nao --answer-substituir nao
+```
+
+- `daily` writes `dia-NN.json` and `dia-NN.md` (12 lines at most), with `switch` and `fim`.
+  Day 0 is the 7 days before G-9; `--confirmed-miss <date>` names a known missing delivery.
+- `watch` writes `watch.json`, the stop and alert rules on the day so far.
+- `verdict` writes `veredito.json` and `veredito.md`: the mode rule and gate 5 of the plan.
+  Without an answer of the operator for a phase, gate 5 is `pendente`.
+- Exit codes: 0 nothing; 10 stop; 11 reset (`app.asar` changed from day 1); 12 day 0
+  misses a scheduled delivery (`missing_routine_turns`); 13 alert (memory `high` or RAM).
