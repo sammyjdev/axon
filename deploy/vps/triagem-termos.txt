@@ -1,0 +1,17 @@
+# Termos genéricos da triagem do import (Fase 4, crit 23): um por linha, comparados como
+# palavra inteira depois de fold. Nomes de clientes e empregadores ficam em
+# /etc/axon/triagem-termos.local, escrito pelo operador, nunca no repositório.
+cliente
+client
+empregador
+employer
+contrato
+contract
+salario
+salary
+cnpj
+nda
+confidencial
+confidential
+fatura
+invoice

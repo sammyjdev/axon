@@ -363,3 +363,40 @@ the same text). The commands exit 3 before connecting when `--database` is not t
 database, 4 with `full_way_back_refused <table> <n>` when `--full` finds a partitioned row,
 and 5 with `way_back_order` when `0013` is asked while `0014` is applied: `0014` goes back
 first.
+
+## Dump, restore check and agent memories (Fase 4)
+
+`axon db dump --out <dir>` opens one REPEATABLE READ transaction, exports its snapshot,
+computes the manifest in it and runs `pg_dump -Fc --snapshot=<id>`, so both see the same
+data. `axon-<UTC>.manifest.json` holds, per table of `public`, `consolidation` and
+`provenance`, the row count and the md5 of the primary keys in order, and per item table
+the rows per `identity_partition`; it also names the dump and its sha256. The manifest is
+written last, so a pair is complete when it exists. The 7 newest complete pairs are kept,
+and an older pair is deleted only after the new one is complete. A failed `pg_dump`
+deletes its partial file, keeps the old pairs and exits 1. The password of the DSN goes to
+`pg_dump` through `PGPASSWORD`, never on its command line. The daily report
+`<AXON_ENGINE>/reports/daily-<UTC date>.json` holds the rows per partition and the R11 counts
+of the `openbot-*` projects of the process partition: numbers, no text.
+
+`axon db verify-restore --manifest <m> --database axon_restore_test` recomputes the manifest
+on a restored copy and prints `RESTORE MATCH <n> tables`, or `DIFFERS <table>` per table
+and exit 1. Any other database name exits 3 before connecting. CI dumps a seeded database
+as the app role, restores it as the migrate role with `pg_restore --exit-on-error
+--role=<owner>`, and checks both the match and one deleted row.
+
+An agent's memories are decisions of `openbot-<agent>`:
+
+- `axon openbot export-native --transcripts <dir>` reads the newest transcript: the last
+  `<openbot_saved_memories>` block and the `openbot.search_memories` results after it,
+  merged by id, as JSONL on stdout; stderr gets only `exported <n> of <N>`. When n is not
+  the N of "You have N saved memories", or there is no block, it exits 4 `partial_export`
+  and writes nothing. It never connects to the database.
+- `axon import openbot-memories --agent <a> <file>` (with `AXON_AGENT=import-openbot`) stores
+  each line once, status `active`, `source_session` `openbot-memory:<id>`; a second run
+  imports 0; `--exclude-id` leaves an item out. `--check --terms <file>` writes nothing and
+  prints each item with `MATCH <id> <term>` for the terms it holds as whole words.
+  `deploy/vps/triagem-termos.txt` ships generic words only.
+- `axon export openbot-memories --agent <a> --origin <o> --since <ts> --out <file>` is the
+  way back: a new 0600 JSONL file, `exported <n>` and an id and sha8 per item on stdout.
+- `axon pilot r11 --project <p>` prints the decisions and the dated-status ones (a date or a
+  status word, `axon.openbot.rules.is_dated_status`) in total, per origin and per day.

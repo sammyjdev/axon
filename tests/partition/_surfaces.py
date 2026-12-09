@@ -40,12 +40,16 @@ READ = {
     "http GET /api/activity/search", "http GET /api/activity/health",
     # CLI
     "cli.status", "cli.export", "cli.why", "cli.activity export", "cli.activity search",
+    "cli.pilot r11",
     "cli.activity show", "cli.adr list", "cli.adr sync", "cli.session duplicates",
     "cli.consolidate view", "cli.consolidate drifted",
 }
 
 #: READ surfaces the leak test reaches only through the repository methods it calls.
 LEAK_VIA_REPOSITORY = {
+    # Fase 4: counts of `memory.MemoryRepository.all_of`, whose WHERE holds the partition
+    # (tests/fase4/test_s5_pg.py reads it from two partitions)
+    "cli.pilot r11": "memory.all_of",
     # writes Markdown under the vault root read once at import; its reads are
     # `decision.all_projects` and `decision.get_adrs`
     "cli.adr sync": "decision.all_projects, decision.get_adrs",
@@ -77,6 +81,8 @@ WRITE = {
     "cli.partition adopt-legacy",
     # Fase 4: deletes one memory of the process's partition (tests/fase4/test_s4_*)
     "cli.forget",
+    # Fase 4: OpenBot memories as decisions of openbot-<agent>, origin import-openbot
+    "cli.import openbot-memories",
 }
 
 NO_ITEM = {
@@ -130,4 +136,7 @@ NO_ITEM = {
     "cli.db migrate": "applies migrations and grants; prints versions only",
     "cli.db status": "versions and grants of the database; prints no item",
     "cli.db way-back": "drops a function, triggers and bookkeeping rows; counts only",
+    "cli.db dump": "a backup of the whole database; prints names, counts and hashes only",
+    "cli.db verify-restore": "compares counts and key hashes of a restored copy",
+    "cli.openbot export-native": "reads an agent's transcripts, never the store",
 }

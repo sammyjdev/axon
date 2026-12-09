@@ -62,12 +62,20 @@ in the separate area of migration 0012; the origin is never written, see docs/st
 `axon partition {adopt-legacy}` (`adopt-legacy --partition <p> (--project <name> | --unscoped)`, Fase 3: a
 person at a terminal gives the rows written before migration 0013 a partition; they stay
 read-only and every read marks them `[origin unknown]`, see docs/storage.md),
-`axon db {migrate,status,way-back}` (Fase 4: `migrate` applies the pending migrations as
+`axon db {migrate,status,way-back,dump,verify-restore}` (Fase 4: `migrate` applies the pending migrations as
 `AXON_OWNER_ROLE` and the grants of `AXON_APP_ROLE`; `status` lists applied, pending and
 missing grants, exit 3 when any; `way-back 0014|0013 [--read-only|--full] --database <d>`
 runs a documented way back in one transaction; see docs/storage.md, "Roles of the store"),
 `forget` (`axon forget --project <p> --id <dec-id>`, Fase 4: deletes one memory of the
-process's partition; `not_found` otherwise).
+process's partition; `not_found` otherwise),
+`axon openbot {export-native}` (Fase 4: an agent's OpenBot memories read literally from its newest
+transcript, JSONL on stdout; exit 4 `partial_export` when the count does not close),
+`axon import {openbot-memories}` (Fase 4: those memories as decisions of `openbot-<agent>`, origin
+`import-openbot`; `--check --terms` for the triage writes nothing),
+`axon pilot {r11}` (Fase 4: decisions and dated-status ones of a project, numbers only); and
+`export openbot-memories` is the way back of the memory pilot (a new 0600 JSONL file).
+`db dump` writes a snapshot pair (manifest of counts and key hashes, `pg_dump -Fc`) and keeps
+7; `db verify-restore` compares a restore in `axon_restore_test` with its manifest.
 
 Removed by dec-138: `search`, `sync`, `index-dev`, `index-vault`,
 `index-compare`, `index-prune-legacy`, `scan`, `ingest-vault`,

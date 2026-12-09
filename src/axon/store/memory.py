@@ -185,6 +185,114 @@ class MemoryRepository:
             memory_id, project, partition)
 
 
+    # --- import, export and R11 (Fase 4, S5, crit 23-25) -----------------------------
+
+    async def import_item(
+        self, project: str, source_id: str, text: str, created_at: datetime | None
+    ) -> tuple[bool, str]:
+        """One OpenBot memory as one decision of `project`, origin `import-openbot`:
+        (False, id) when that source id was imported already (a second run imports 0)."""
+        scope = require_scope(project=project)
+        require_identity(record=False)
+        if scope.agent != IMPORT_ORIGIN:
+            raise MemoryError("wrong_origin")
+        if not text.strip():
+            raise MemoryError("empty_text")
+        source = f"{SOURCE_PREFIX}{source_id}"
+        pool = await self._ensure_pool()
+        return await run_on(pool, lambda con: self._import_on(
+            con, scope, project, source, text, created_at or datetime.now(UTC)))
+
+    async def _import_on(
+        self, con: asyncpg.Connection, scope: Any, project: str, source: str, text: str,
+        created_at: datetime,
+    ) -> tuple[bool, str]:
+        require_identity(record=False)
+        async with con.transaction():
+            await con.execute("SELECT pg_advisory_xact_lock($1)", _DECISION_ID_LOCK)
+            known = await con.fetchval(
+                "SELECT id FROM decisions WHERE frontmatter->>'repo' = $1"
+                " AND identity_partition = $2 AND source_session = $3 ORDER BY id LIMIT 1",
+                project, scope.partition, source)
+            if known is not None:
+                return False, known
+            await register_session(con, scope)
+            decision = Decision(
+                id=await _next_id(con), timestamp=created_at, agent="manual", repo=project,
+                summary=text[:SUMMARY_MAX_LEN], status="active")
+            await con.execute(
+                "INSERT INTO decisions"
+                " (id, frontmatter, body, vault_path, created_at,"
+                " identity_partition, origin_agent, origin_session, origin_commit,"
+                " source_session)"
+                " VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9)",
+                decision.id, decision.model_dump(mode="json"), text, created_at,
+                *stamp(scope, source_session=source))
+            return True, decision.id
+
+    async def written_since(
+        self, project: str, origin: str, since: datetime
+    ) -> list[tuple[str, str, datetime]]:
+        """(id, literal text, created_at) of the decisions of `project` in this partition
+        written by `origin` at or after `since`, oldest first (crit 24)."""
+        partition = read_partition()
+        pool = await self._ensure_pool()
+
+        async def call(con: asyncpg.Connection) -> list[tuple[str, str, datetime]]:
+            rows = await con.fetch(
+                "SELECT id, body, frontmatter, created_at FROM decisions"
+                " WHERE frontmatter->>'repo' = $1 AND identity_partition = $2"
+                " AND origin_agent = $3 AND created_at >= $4 ORDER BY created_at, id",
+                project, partition, origin, since)
+            return [(r["id"], r["body"] or r["frontmatter"].get("summary", ""),
+                     r["created_at"]) for r in rows]
+
+        return await run_on(pool, call)
+
+    async def projects_like(self, prefix: str) -> list[str]:
+        """The projects of this partition whose name starts with `prefix`."""
+        partition = read_partition()
+        pool = await self._ensure_pool()
+
+        async def call(con: asyncpg.Connection) -> list[str]:
+            rows = await con.fetch(
+                "SELECT DISTINCT frontmatter->>'repo' AS repo FROM decisions"
+                " WHERE identity_partition = $1 AND starts_with(frontmatter->>'repo', $2)"
+                " ORDER BY 1", partition, prefix)
+            return [r["repo"] for r in rows]
+
+        return await run_on(pool, call)
+
+
+#: The origin of an import from OpenBot (crit 23): the only agent that may run it.
+IMPORT_ORIGIN = "import-openbot"
+SOURCE_PREFIX = "openbot-memory:"
+
+
+def r11_counts(project: str, partition: str, memories: list[Memory]) -> dict[str, Any]:
+    """Numbers only (crit 25): decisions and dated-status ones, in total, per origin agent
+    and per UTC creation date."""
+    from axon.openbot.rules import is_dated_status
+
+    def bucket() -> dict[str, int]:
+        return {"decisions": 0, "dated_status": 0}
+
+    total = bucket()
+    by_origin: dict[str, dict[str, int]] = {}
+    by_day: dict[str, dict[str, int]] = {}
+    for m in memories:
+        dated = int(is_dated_status(m.text))
+        day = m.created_at.astimezone(UTC).date().isoformat()
+        for counts in (total, by_origin.setdefault(m.origin_agent or "unknown", bucket()),
+                       by_day.setdefault(day, bucket())):
+            counts["decisions"] += 1
+            counts["dated_status"] += dated
+    return {
+        "project": project, "partition": partition, **total,
+        "by_origin": dict(sorted(by_origin.items())), "by_day": dict(sorted(by_day.items())),
+    }
+
+
 def rank(memories: list[Memory], query: str, limit: int) -> list[Memory]:
     """The memories that share a word of 3+ characters with `query`: more distinct query
     words first, then newer, then id. Pure."""

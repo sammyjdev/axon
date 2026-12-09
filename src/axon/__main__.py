@@ -454,11 +454,21 @@ def status(
 
 @app.command()
 def export(
-    doc_type: str = typer.Argument(..., help="adr | architecture | summary"),
+    doc_type: str = typer.Argument(..., help="adr | architecture | summary | openbot-memories"),
     repo: str = typer.Option(None, "--repo", help="Repo name (default: cwd basename)"),
+    agent: str = typer.Option(None, "--agent", help="openbot-memories: the agent"),
+    origin: str = typer.Option(None, "--origin", help="openbot-memories: who wrote them"),
+    since: str = typer.Option(None, "--since", help="openbot-memories: ISO date or time"),
+    out: str = typer.Option(None, "--out", help="openbot-memories: a new file (0600)"),
 ) -> None:
-    """Export a repo's decisions to the Obsidian vault."""
+    """Export a repo's decisions to the Obsidian vault; or, with `openbot-memories`, an
+    agent's memories written since a time, as JSONL to a new 0600 file (Fase 4)."""
     require_identity_or_exit()
+    if doc_type == "openbot-memories":
+        from axon.cli.openbot import export_openbot_memories
+
+        export_openbot_memories(agent, origin, since, out)
+        return
     from datetime import date
 
     from axon.core.repo_identity import repo_identity
@@ -630,9 +640,13 @@ app.add_typer(profile_app, name="profile")
 app.add_typer(session_app, name="session")
 
 from axon.cli.db import db_app  # noqa: E402
+from axon.cli.openbot import import_app, openbot_app, pilot_app  # noqa: E402
 from axon.consolidation.cli import consolidate_app  # noqa: E402
 
 app.add_typer(db_app, name="db")
+app.add_typer(openbot_app, name="openbot")
+app.add_typer(import_app, name="import")
+app.add_typer(pilot_app, name="pilot")
 
 app.add_typer(consolidate_app, name="consolidate")
 

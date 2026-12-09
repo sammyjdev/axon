@@ -94,3 +94,56 @@ def way_back(
         typer.echo(refused.line, err=True)
         raise typer.Exit(refused.exit_code) from None
     typer.echo(line)
+
+
+def _reports_dir():
+    from axon.config.runtime import load_runtime_config
+
+    return load_runtime_config().engine_root / "reports"
+
+
+@db_app.command("dump")
+def dump(
+    out: str = typer.Option(..., "--out", help="The folder of the dump pairs"),
+) -> None:
+    """One snapshot: the manifest of counts and key hashes, `pg_dump -Fc` of the same data,
+    the daily report of counts; keeps the 7 newest pairs (crit 20). Exit 1 if pg_dump
+    fails, with the partial file deleted and the old pairs kept."""
+    from pathlib import Path
+
+    from axon.store import dump as dumping
+
+    try:
+        result = asyncio.run(dumping.dump(_dsn(), Path(out), reports=_reports_dir()))
+    except dumping.DumpFailed as failed:
+        typer.echo(f"dump_failed: {failed.code}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"dumped {result.dump.name} sha256 {result.sha256} ({result.tables} tables)")
+    for stamp in result.deleted:
+        typer.echo(f"deleted axon-{stamp}")
+    if result.report is not None:
+        typer.echo(f"report {result.report.name}")
+
+
+@db_app.command("verify-restore")
+def verify_restore(
+    manifest: str = typer.Option(..., "--manifest", help="The manifest of the dump restored"),
+    database: str = typer.Option(..., "--database", help="Must be axon_restore_test"),
+) -> None:
+    """Recompute the manifest on the restored database: exit 0 with `RESTORE MATCH <n>
+    tables` when every count and hash is equal, 1 naming each table that differs, 3 for
+    any other database name (before connecting) (crit 21)."""
+    from pathlib import Path
+
+    from axon.store import dump as dumping
+
+    try:
+        total, differ = asyncio.run(dumping.verify_restore(_dsn(), Path(manifest), database))
+    except dumping.RestoreRefused as refused:
+        typer.echo(str(refused), err=True)
+        raise typer.Exit(refused.exit_code) from None
+    if differ:
+        for name in differ:
+            typer.echo(f"DIFFERS {name}")
+        raise typer.Exit(1)
+    typer.echo(f"RESTORE MATCH {total} tables")

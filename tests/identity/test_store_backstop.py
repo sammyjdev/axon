@@ -218,5 +218,6 @@ def test_every_sql_write_is_guarded():
     # Fase 3 S4: adopt-legacy sets the partition of legacy rows (audited by the 0013 guard)
     expected |= {"adopt"}
     # Fase 4 S4: agent memories are decisions of `openbot-<agent>` (door 5)
-    expected |= {"MemoryRepository._remember_on", "MemoryRepository._forget_on"}
+    expected |= {"MemoryRepository._remember_on", "MemoryRepository._forget_on",
+                 "MemoryRepository._import_on"}
     assert set(found) - _ALLOWLIST == expected
