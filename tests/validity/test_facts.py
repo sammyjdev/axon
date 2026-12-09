@@ -82,12 +82,12 @@ def test_same_number_in_different_facts_is_not_same_fact() -> None:
 # criterion 16). Changing them needs Sammy's decision and a new M3 with these classes.
 
 
-def test_known_limit_a_number_that_names_an_entity_is_masked_as_a_value() -> None:
-    # F1: a number that identifies the entity, not its value, still becomes <v>, so two different
-    # entities read as one fact and the older one can be labelled superseded.
-    assert same("PR #254 waits for Sammy's merge", "PR #255 waits for Sammy's merge")
-    assert same("Fase 0 vem antes da I-01", "Fase 1 vem antes da I-01")
-    assert same("Postgres listens on port 5432", "Postgres listens on port 55432")
+def test_a_number_that_names_an_entity_is_part_of_the_key() -> None:
+    # F1, fixed in Fase 4 S3 (crit 9): a number right after "#" or an entity word stays in the
+    # key, so two entities are two facts and neither is labelled superseded by the other.
+    assert not same("PR #254 waits for Sammy's merge", "PR #255 waits for Sammy's merge")
+    assert not same("Fase 0 vem antes da I-01", "Fase 1 vem antes da I-01")
+    assert not same("Postgres listens on port 5432", "Postgres listens on port 55432")
 
 
 def test_known_limit_an_inserted_negation_is_not_the_same_fact() -> None:
