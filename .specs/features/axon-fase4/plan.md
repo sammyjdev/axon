@@ -3,7 +3,7 @@
 **Approved** 2026-12-08T23:06:32-03:00 — recomendação do Parker por delegação (Sammy, 2026-12-08: "Pode seguir com suas recomendações ate chegarmos numa versão do axon capaz de completar ou substituir a memoria do openbot"); plano r2 sha256 7aec837d…; Q7 manter a Nora (recomendação do Parker por delegação). Q4 (push + PR draft) e Q6 (G-5) seguem com o Sammy; cada G-ops com o Sammy.
 
 **Track:** C
-**Settled mid-build:** none
+**Settled mid-build:** Q-M1 (Parker, por delegação, 2026-12-09): opção (a), test_way_back.py::_setup migra só até 0013; asserções da Fase 3 inalteradas; novas entradas nas tabelas de dados de teste permitidas.
 **Break the plan:** round 1 - critical: 0 - 10 altos (Ines I-01 a I-04, Vera V-01 a V-06), todos tratados nesta r2 (tabela "Rodada de quebra"): preparo antes do ensaio e token sem regerar; job `vps-kit` no runner Ubuntu; reinícios, retentativa e `apt-mark hold`; volta das memórias para a nativa; regra do modo com prova de uso e extensão até 14 dias; portão 5 sem passar por omissão; vigia a cada 10 min com parada de hora em hora; timeout e teste do AXON fora do ar; export por regra, triagem do Sammy e esquecer por id
 
 Trilha: C (produção, servidor, dado real pessoal). Cadeia: 20261219-axon-fase4. Builder: Dani (G1 item 15). Revisão: Rita. Quebra do plano: Vera + Ines, uma rodada. Planejador: Pietro.

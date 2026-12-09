@@ -9,6 +9,11 @@ row, then updates the rows; the guard of 0013 accepts the change from NULL only 
 that row in the same transaction. The store goes first, the legacy lessons database
 second, with the same `adoption_id`; a run stopped between the two leaves the
 remaining lessons unreadable, and a second run with the same scope adopts them.
+
+Fase 4 (crit 5, door 3): WHERE `AXON_OWNER_ROLE` is set, the store's adoption is the call
+of `provenance.adopt_legacy`, a SECURITY DEFINER function of the owner role that only the
+migrate role may execute; the app role, which cannot write `provenance.adoption`, gets
+42501. The function holds the same rules as this module.
 """
 
 from __future__ import annotations
@@ -128,6 +133,12 @@ async def adopt(
     """In one transaction: the adoption row, then the scope's legacy rows set to
     `partition`. Returns the rows changed per table; nothing at all when there are none."""
     require_identity()
+    if os.environ.get("AXON_OWNER_ROLE", "").strip() and await con.fetchval(
+        "SELECT to_regprocedure($1)", ADOPT_FUNCTION
+    ) is not None:
+        return await _adopt_by_function(
+            con, adoption_id=adoption_id, partition=partition, scope=scope, user=user,
+            terminal=terminal)
     async with con.transaction():
         counts = await legacy_counts(con, scope, tables)
         if not any(counts.values()):
@@ -154,6 +165,24 @@ async def adopt(
             )
             changed[table] = int(status.split()[-1])
         return changed
+
+
+ADOPT_FUNCTION = "provenance.adopt_legacy(text, text, boolean, uuid, text, text)"
+
+
+async def _adopt_by_function(
+    con: asyncpg.Connection, *, adoption_id: str, partition: str, scope: AdoptionScope,
+    user: str, terminal: str,
+) -> dict[str, int]:
+    """`provenance.adopt_legacy` (0014): one transaction, inside the function."""
+    import uuid
+
+    result = await con.fetchval(
+        "SELECT provenance.adopt_legacy($1, $2, $3, $4, $5, $6)::text",
+        partition, scope.project, scope.project is None, uuid.UUID(hex=adoption_id), user,
+        terminal,
+    )
+    return {table: int(n) for table, n in json.loads(result).items()}
 
 
 async def legacy_counts_at(

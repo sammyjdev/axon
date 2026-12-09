@@ -65,6 +65,18 @@ def test_the_doc_says_what_both_forms_open():
     assert read_only_sql().count("DELETE FROM") == 2
 
 
+def _through_0013() -> Path:
+    """The migration files up to 0013 (Fase 4, Q-M1): with 0014 applied, its own way back
+    comes first (`axon db way-back 0014`)."""
+    import tempfile
+
+    folder = Path(tempfile.mkdtemp(prefix="axon-0013-"))
+    for path in PG_MIGRATIONS_DIR.glob("*.sql"):
+        if path.name < "0014":
+            shutil.copy(path, folder / path.name)
+    return folder
+
+
 def _older_code(tmp_path: Path) -> Path:
     """The migration files of f65a928: everything before 0013."""
     older = tmp_path / "f65a928"
@@ -91,7 +103,7 @@ async def _setup(store_dsn: str, lessons_dsn: str, *, partitioned: bool):
     """(store, lessons) connections, the lessons one None when it is the store: every
     item table with a legacy row, and with a partitioned one when `partitioned`."""
     store = await asyncpg.connect(store_dsn)
-    await apply_pg_migrations(store)
+    await apply_pg_migrations(store, _through_0013())  # Q-M1: a database at 0013
     await LessonStore(lessons_dsn).init()
     lessons = None if lessons_dsn == store_dsn else await asyncpg.connect(lessons_dsn)
     await R.session(store, "guard-personal")

@@ -28,7 +28,7 @@ from axon.provenance import (
     require_scope,
     stamp,
 )
-from axon.store.pg_migrations import apply_pg_migrations
+from axon.store.pg_migrations import bring_up_to_date
 from axon.store.session_store import ADR
 
 if TYPE_CHECKING:
@@ -99,7 +99,7 @@ class PostgresDecisionRepository:
     async def ensure_schema(self) -> None:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            await apply_pg_migrations(con)
+            await bring_up_to_date(con)
 
     @guard_refusals
     async def save_decision(self, decision: Decision) -> None:

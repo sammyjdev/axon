@@ -28,7 +28,7 @@ from axon.provenance import (
     require_scope,
     stamp,
 )
-from axon.store.pg_migrations import PG_MIGRATIONS_DIR, apply_pg_migrations
+from axon.store.pg_migrations import PG_MIGRATIONS_DIR, bring_up_to_date
 from axon.store.protocols import ActivitySize
 
 if TYPE_CHECKING:
@@ -114,7 +114,7 @@ class PostgresActivityRepository:
     async def ensure_schema(self) -> None:
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            await apply_pg_migrations(con, PG_MIGRATIONS_DIR)
+            await bring_up_to_date(con, PG_MIGRATIONS_DIR)
 
     async def close(self) -> None:
         if self._pool is not None:

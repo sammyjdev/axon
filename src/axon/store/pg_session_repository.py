@@ -31,7 +31,7 @@ from axon.store._session_columns import (
     row_to_session_memory,
     row_to_session_note,
 )
-from axon.store.pg_migrations import apply_pg_migrations
+from axon.store.pg_migrations import bring_up_to_date
 from axon.store.session_store import CodeChange, SessionMemory, SessionNote
 
 if TYPE_CHECKING:
@@ -151,7 +151,7 @@ class PostgresSessionRepository:
         # repeated calls and pre-existing tables are safe.
         pool = await self._ensure_pool()
         async with pool.acquire() as con:
-            await apply_pg_migrations(con)
+            await bring_up_to_date(con)
 
     @guard_refusals
     async def save_session_memory(self, mem: SessionMemory) -> int:

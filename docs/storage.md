@@ -302,3 +302,41 @@ END $$;
 The older binary then writes in its own shape: a new row has NULL in the five columns, a
 legacy row, which no read of this code returns until it is adopted. A later AXON
 applies `0013` again and the guard is back.
+
+## Roles of the store (Fase 4)
+
+On a server, three roles keep the service from the powers of an owner:
+
+- `axon_owner`, `NOLOGIN`: owns every schema, table, function and trigger.
+- `axon_migrate`, `LOGIN`, a member of `axon_owner` `WITH INHERIT FALSE, SET TRUE`: it has
+  none of the owner's privileges until it runs `SET ROLE axon_owner`.
+- `axon_app`, `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`, with
+  `statement_timeout = '10s'`: the role of the service. It owns nothing.
+
+`axon db migrate`, run as the migrate role with `AXON_OWNER_ROLE` set, runs `SET ROLE` to
+that role before the first file, so every object it creates belongs to the owner. With
+`AXON_APP_ROLE` set it then applies `src/axon/store/migrations/grants.sql`:
+`SELECT, INSERT, UPDATE, DELETE` on the tables of `public` and `consolidation` except
+`schema_version`; `SELECT` on `schema_version`, `provenance.adoption` and
+`provenance.applied`; `INSERT, SELECT` on `provenance.process_session`; `USAGE` on the
+three schemas and `USAGE, SELECT` on their sequences; and `EXECUTE` on
+`provenance.adopt_legacy` to the login role that ran it. No `TRUNCATE`, `REFERENCES`,
+`TRIGGER`, `CREATE` or membership. `axon db status` prints the applied and pending
+versions and each missing or excess grant; it exits 0 with none, 3 otherwise.
+
+The service runs with `AXON_MIGRATE_ON_OPEN=0`: it opens the store with no DDL, and a
+pending migration is refused with `schema_behind` (CLI exit 2, the MCP tool's error) and
+nothing is written. Without the variable every process migrates on open, as before.
+
+Postgres refuses the app role, with SQLSTATE 42501, an UPDATE of a partition or an origin,
+`ALTER TABLE ... DISABLE TRIGGER`, `SET session_replication_role`, `TRUNCATE`, an INSERT
+into `provenance.adoption`, `DROP FUNCTION provenance.guard_item`, `CREATE TABLE` and
+`SET ROLE axon_owner`.
+
+### Migration 0014: adoption by the owner
+
+`0014_adopt_definer` only adds `provenance.adopt_legacy(partition, project, unscoped,
+adoption_id, os_user, tty)`, `SECURITY DEFINER` with `search_path` fixed and `EXECUTE`
+revoked from `PUBLIC`. With `AXON_OWNER_ROLE` set, `axon partition adopt-legacy` calls it:
+in one transaction it counts the legacy rows of the scope, writes the `provenance.adoption`
+row and sets their partition, with the rules above. The app role calling it gets 42501.

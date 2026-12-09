@@ -124,4 +124,7 @@ NO_ITEM = {
     "cli.profile list": "reads axon.toml", "cli.profile use": "writes axon.toml",
     "cli.profile show": "reads axon.toml", "cli.profile create": "writes axon.toml",
     "cli.profile export": "reads axon.toml",
+    # Fase 4
+    "cli.db migrate": "applies migrations and grants; prints versions only",
+    "cli.db status": "versions and grants of the database; prints no item",
 }

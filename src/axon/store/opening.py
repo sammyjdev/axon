@@ -16,7 +16,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
-from axon.store.errors import StoreSchemaTooNew, schema_too_new
+from axon.store.errors import StoreSchemaBehind, StoreSchemaTooNew, schema_too_new
 
 if TYPE_CHECKING:
     from axon.store.lessons_route import RoutedLessons
@@ -94,7 +94,7 @@ class Store:
         so a command that touches no row works without one."""
         try:
             await self.ready()
-        except StoreSchemaTooNew:
+        except (StoreSchemaTooNew, StoreSchemaBehind):
             raise
         except Exception as exc:  # noqa: BLE001 - raised again by the first operation
             logger.debug("the store could not be opened: %s", exc)
