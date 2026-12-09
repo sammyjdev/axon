@@ -186,6 +186,13 @@ class Store:
         )
 
     @property
+    def memory(self) -> Any:
+        """Agent memories as decisions of `openbot-<agent>` (Fase 4)."""
+        from axon.store import memory
+
+        return self._part("memory", lambda: memory.MemoryRepository(self.dsn))
+
+    @property
     def failures(self) -> FailureRepository:
         from axon.store import failure_store
 

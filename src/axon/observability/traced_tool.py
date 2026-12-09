@@ -45,6 +45,41 @@ _ARG_VALUE_ALLOWLIST: frozenset[str] = frozenset(
 
 _MAX_PAYLOAD_KEYS = 16
 
+#: Fase 4 (crit 19): every tool call is bounded by this many seconds when it is set.
+TOOL_TIMEOUT_ENV = "AXON_TOOL_TIMEOUT_S"
+
+
+class ToolTimeout(Exception):
+    """A tool call ran past `AXON_TOOL_TIMEOUT_S` or the statement timeout."""
+
+    code = "timeout"
+
+    def __init__(self) -> None:
+        super().__init__("timeout")
+
+
+def tool_timeout_s() -> float | None:
+    raw = os.environ.get(TOOL_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return None
+    value = float(raw)
+    if value <= 0:
+        raise ValueError(f"{TOOL_TIMEOUT_ENV} must be a positive number of seconds")
+    return value
+
+
+def error_code(exc: BaseException) -> str:
+    """The closed code of a failure, for the trace (crit 18): never the message, which can
+    hold the caller's text."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code.replace("_", "").isalnum() and len(code) <= 40:
+        return code
+    if isinstance(exc, TimeoutError) or getattr(exc, "sqlstate", None) == "57014":
+        return "timeout"
+    if getattr(exc, "sqlstate", None):
+        return f"sqlstate_{exc.sqlstate}"
+    return "error"
+
 
 def _resolve_failure_store():
     """The FailureStore for tool failures, or None when Postgres is not
@@ -332,7 +367,7 @@ def traced_tool(
                             "ok": False,
                             "latency_ms": 0,
                             "error_type": "PolicyDenied",
-                            "error_msg": str(exc)[:200],
+                            "error_code": "policy_denied",
                             "reason_code": policy_decision.reason_code.value,
                         },
                     )
@@ -352,7 +387,7 @@ def traced_tool(
                             "ok": False,
                             "latency_ms": 0,
                             "error_type": "ScopeRefused",
-                            "error_msg": str(refused)[:200],
+                            "error_code": refused.code,
                             "reason_code": refused.code,
                         },
                     )
@@ -361,7 +396,14 @@ def traced_tool(
             token = _CURRENT_RECORDER.set(recorder)
             start = time.perf_counter()
             try:
-                result = await fn(*args, **kwargs)
+                limit = tool_timeout_s()
+                if limit is None:
+                    result = await fn(*args, **kwargs)
+                else:
+                    try:
+                        result = await asyncio.wait_for(fn(*args, **kwargs), limit)
+                    except TimeoutError:
+                        raise ToolTimeout() from None
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -371,8 +413,9 @@ def traced_tool(
                     payload={
                         "ok": False,
                         "latency_ms": latency_ms,
-                        "error_type": type(exc).__name__,
-                        "error_msg": str(exc)[:200],
+                        # a coded error names the failure it stands for
+                        "error_type": getattr(exc, "origin_type", None) or type(exc).__name__,
+                        "error_code": error_code(exc),
                     },
                 )
                 from axon.provenance import ScopeRefused

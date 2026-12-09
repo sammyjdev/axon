@@ -75,6 +75,8 @@ WRITE = {
     "cli.consolidate undo",
     # sets the partition of legacy rows, with an adoption row
     "cli.partition adopt-legacy",
+    # Fase 4: deletes one memory of the process's partition (tests/fase4/test_s4_*)
+    "cli.forget",
 }
 
 NO_ITEM = {

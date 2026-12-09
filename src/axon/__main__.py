@@ -170,11 +170,53 @@ def init(
 
 
 @app.command()
-def serve() -> None:
-    """Start the AXON MCP server (stdio transport)."""
-    from axon.mcp.server import main as mcp_main
+def serve(
+    transport: str = typer.Option("stdio", "--transport", help="stdio | http"),
+    host: str = typer.Option("127.0.0.1", "--host", help="http: a loopback address"),
+    port: int = typer.Option(8766, "--port", help="http: the TCP port"),
+    tools: str | None = typer.Option(None, "--tools", help="memory: only the 4 memory tools"),
+) -> None:
+    """Start the AXON MCP server: stdio by default; `--transport http` serves MCP streamable
+    HTTP, stateless, on a loopback host with the token of AXON_MCP_TOKEN_FILE (Fase 4)."""
+    if transport == "stdio":
+        if tools == "memory":
+            from axon.mcp.server import load_session_root
+            from axon.provenance import set_process_kind
 
-    mcp_main()
+            set_process_kind("serve")
+            load_session_root()
+            from axon.mcp.memory_tools import mcp as memory_mcp
+
+            memory_mcp.run()
+            return
+        if tools is not None:
+            typer.echo(f"unknown tool profile {tools}", err=True)
+            raise typer.Exit(1)
+        from axon.mcp.server import main as mcp_main
+
+        mcp_main()
+        return
+    if transport != "http":
+        typer.echo(f"unknown transport {transport}", err=True)
+        raise typer.Exit(1)
+    from axon.mcp import http
+    from axon.mcp.server import load_session_root
+    from axon.provenance import set_process_kind
+
+    try:
+        if not http.is_loopback(host):
+            raise http.ServeRefused(f"refusing non-loopback host {host}")
+        http.load_token()
+    except http.ServeRefused as refused:
+        typer.echo(str(refused), err=True)
+        raise typer.Exit(1) from None
+    set_process_kind("serve")
+    load_session_root()
+    try:
+        http.serve(host, port, tools)
+    except http.ServeRefused as refused:
+        typer.echo(str(refused), err=True)
+        raise typer.Exit(1) from None
 
 
 # Note: This bind guard cannot cover a direct `uvicorn axon.http.app:app` invocation,
@@ -242,6 +284,29 @@ def serve_http(
         if error is None:
             raise
         raise error from None
+
+
+@app.command()
+def forget(
+    project: str = typer.Option(..., "--project", help="The project, e.g. openbot-nora"),
+    memory_id: str = typer.Option(..., "--id", help="The decision id to delete"),
+) -> None:
+    """Delete one memory (a decision of PROJECT in this process's partition). Prints
+    `forgotten <id>`, or `not_found` and exit 1 without saying whether the id exists
+    elsewhere (Fase 4, crit 17)."""
+    from axon.store import open_store
+    from axon.store.memory import MemoryError as Refused
+
+    async def _run() -> None:
+        async with open_store("default") as opened:
+            await opened.memory.forget(project, memory_id)
+
+    try:
+        asyncio.run(_run())
+    except Refused as refused:
+        typer.echo(refused.code, err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"forgotten {memory_id}")
 
 
 @app.command()

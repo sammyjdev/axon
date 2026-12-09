@@ -163,6 +163,34 @@ AXON also exposes the same knowledge through MCP for agentic tools such
 as Claude Code and Copilot. The local CLI remains the easiest way to validate
 behavior before relying on editor integrations.
 
+### Local HTTP and the memory tools (Fase 4)
+
+`axon serve` speaks stdio by default. `axon serve --transport http --host 127.0.0.1
+--port 8766 [--tools memory]` serves MCP streamable HTTP, stateless, at `/mcp`:
+
+- the host must be loopback, or it exits 1 (`refusing non-loopback host`) before binding;
+- the token is the content of `AXON_MCP_TOKEN_FILE`, 32 characters at least, or it exits 1
+  (`mcp_token_missing`); every request needs `Authorization: Bearer <token>`, anything
+  else gets `401 {"error": "unauthorized"}`; another `Host` gets 421, another `Origin` 403;
+- no session is kept, so a restart costs no client a `Session not found`.
+
+`--tools memory` lists exactly four tools. An agent's memories are `active` decisions of the
+project `openbot-<AXON_AGENT>` in the process partition:
+
+- `axon_remember(text)` → `remembered <id>`, or `already remembered <id>` for the same text
+  after folding; `empty_text` for a blank one;
+- `axon_recall(query, limit=5)` (1 to 20) → `- <id> (<date>): <text>` for memories sharing a
+  word of 3+ characters, more shared words first, then newer, then id; `no memories matching`;
+- `axon_forget(id)` → `forgotten <id>`, or `not_found` (also for an id of another project or
+  partition); `axon forget --project <p> --id <id>` does the same from a shell;
+- `axon_health()`.
+
+A failure is one closed code (`not_found`, `schema_behind`, `timeout`, `unknown_tool`, ...).
+The trace holds the tool, `ok`, latency, the sha8 and length of each text, the ids returned
+and on failure the exception type and code, never a message. `AXON_STATEMENT_TIMEOUT_MS`
+bounds every pooled statement and `AXON_TOOL_TIMEOUT_S` every tool call; either ends with
+`timeout`. A call on a pooled connection that died is retried once on a new one.
+
 ## Recall supersession (opt-in)
 
 `recall_context` can demote *superseded* decisions so a stale one never outranks

@@ -29,6 +29,7 @@ from axon.provenance import (
     stamp,
 )
 from axon.store.pg_migrations import PG_MIGRATIONS_DIR, bring_up_to_date
+from axon.store.pool import create_pool
 from axon.store.protocols import ActivitySize
 
 if TYPE_CHECKING:
@@ -106,7 +107,7 @@ class PostgresActivityRepository:
                 if self._pool is None:
                     if self._open_first is not None:
                         await self._open_first()
-                    self._pool = await asyncpg.create_pool(
+                    self._pool = await create_pool(
                         self._dsn, init=_init_conn, min_size=1, max_size=5
                     )
         return self._pool
