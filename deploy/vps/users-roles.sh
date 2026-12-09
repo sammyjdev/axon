@@ -38,9 +38,11 @@ for user in axon axon-migrate; do
 done
 
 state() {
-    psql_at -c "SELECT string_agg(concat_ws('|', rolname, rolsuper, rolcanlogin, rolbypassrls,
-        rolcreaterole, rolcreatedb, rolpassword IS NOT NULL, array_to_string(rolconfig, ',')),
-        ';' ORDER BY rolname) FROM pg_authid WHERE rolname LIKE 'axon%'" \
+    # rolpassword is only in pg_authid; rolconfig only in pg_roles.
+    psql_at -c "SELECT string_agg(concat_ws('|', a.rolname, a.rolsuper, a.rolcanlogin,
+        a.rolbypassrls, a.rolcreaterole, a.rolcreatedb, a.rolpassword IS NOT NULL,
+        array_to_string(r.rolconfig, ',')), ';' ORDER BY a.rolname)
+        FROM pg_authid a JOIN pg_roles r ON r.oid = a.oid WHERE a.rolname LIKE 'axon%'" \
         -c "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
         JOIN pg_roles u ON u.oid = m.member WHERE r.rolname = 'axon_owner'
         AND u.rolname = 'axon_migrate' AND NOT m.inherit_option AND m.set_option"
