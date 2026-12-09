@@ -35,31 +35,39 @@ _COMMIT_ID = "axon-post-commit"
 _MERGE_ID = "axon-post-merge"
 
 
-def _entry_scalar(event: str) -> str:
+def _entry_scalar(event: str, partition: str | None = None) -> str:
     """The hook's ``entry`` as a YAML double-quoted scalar.
 
     pre-commit runs ``shlex.split(entry)``, so the interpreter is shell-quoted;
     the backslash and quote escapes only matter to YAML (a Windows path).
+
+    ``env AXON_PARTITION=<p>`` is where the hook's process gets its partition (Fase 3):
+    pre-commit runs no shell, so ``env`` sets it, and an empty value hides one the shell
+    exported, so an entry without a partition refuses visibly.
     """
-    command = f"{shlex.quote(sys.executable)} -m axon.hooks.git_event {event}"
+    value = shlex.quote(partition or "")
+    command = (
+        f"env AXON_PARTITION={value} {shlex.quote(sys.executable)}"
+        f" -m axon.hooks.git_event {event}"
+    )
     return '"' + command.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def axon_repo_entry() -> str:
+def axon_repo_entry(partition: str | None = None) -> str:
     """The ``- repo: local`` block users paste into pre-commit config."""
     return (
         "  - repo: local\n"
         "    hooks:\n"
         "      - id: axon-post-commit\n"
         "        name: AXON post-commit capture\n"
-        "        entry: " + _entry_scalar("commit") + "\n"
+        "        entry: " + _entry_scalar("commit", partition) + "\n"
         "        language: system\n"
         "        stages: [post-commit]\n"
         "        always_run: true\n"
         "        pass_filenames: false\n"
         "      - id: axon-post-merge\n"
         "        name: AXON post-merge capture pulled signal commits\n"
-        "        entry: " + _entry_scalar("post-merge") + "\n"
+        "        entry: " + _entry_scalar("post-merge", partition) + "\n"
         "        language: system\n"
         "        stages: [post-merge]\n"
         "        always_run: true\n"
@@ -67,12 +75,12 @@ def axon_repo_entry() -> str:
     )
 
 
-def dry_run_message(config_path: Path) -> str:
+def dry_run_message(config_path: Path, partition: str | None = None) -> str:
     """Human-readable preview shown when ``--apply`` is not passed."""
     return (
         f"pre-commit framework detected at {config_path}\n"
         "AXON would add the following entry to its hooks list "
-        "(use --apply to write):\n\n" + axon_repo_entry()
+        "(use --apply to write):\n\n" + axon_repo_entry(partition)
     )
 
 
@@ -107,7 +115,7 @@ def has_axon_entries(data: object) -> bool:
     return any(hook.get("id") == _COMMIT_ID for hook in local_hooks(data))
 
 
-def _insert_entry(text: str, config_path: Path) -> str:
+def _insert_entry(text: str, config_path: Path, partition: str | None = None) -> str:
     """``text`` (LF endings) with AXON's item at the end of the ``repos`` list.
 
     Edits lines rather than re-serialising, so the user's comments and layout stay.
@@ -152,13 +160,13 @@ def _insert_entry(text: str, config_path: Path) -> str:
         raise ValueError(_refusal(config_path, "`repos` is not a block list or `[]`"))
 
     entry = [
-        " " * indent + ln[2:] for ln in axon_repo_entry().rstrip("\n").split("\n")
+        " " * indent + ln[2:] for ln in axon_repo_entry(partition).rstrip("\n").split("\n")
     ]
     lines[end:end] = entry
     return "\n".join(lines) + "\n"
 
 
-def merge_into(config_path: Path) -> bool:
+def merge_into(config_path: Path, partition: str | None = None) -> bool:
     """Add AXON's entry to the config's ``repos`` list if it is not there.
 
     Returns True if the file was modified, False if it is missing or already holds
@@ -173,12 +181,24 @@ def merge_into(config_path: Path) -> bool:
         return False
     old = load_precommit_config(config_path)
     if has_axon_entries(old):
+        wanted = yaml.safe_load("repos:\n" + axon_repo_entry(partition))["repos"][0]["hooks"]
+        entries = {h["id"]: h.get("entry") for h in wanted}
+        present = {h.get("id"): h.get("entry") for h in local_hooks(old) if h.get("id") in entries}
+        if present != entries:
+            # an entry from before the partitions, or for another one: the hook would take
+            # the shell's partition or the wrong one (Fase 3), and editing it is unsafe
+            raise ValueError(_refusal(
+                config_path,
+                "it holds AXON entries for another partition or from before partitions;"
+                " remove the axon-post-commit and axon-post-merge entries and run again",
+            ))
         return False
 
     raw = config_path.read_bytes().decode("utf-8")
     bom = "\ufeff" if raw.startswith("\ufeff") else ""
     newline = "\r\n" if "\r\n" in raw else "\n"
-    merged = _insert_entry(raw.removeprefix(bom).replace("\r\n", "\n"), config_path)
+    merged = _insert_entry(
+        raw.removeprefix(bom).replace("\r\n", "\n"), config_path, partition)
 
     try:
         new = yaml.safe_load(merged)
@@ -292,7 +312,7 @@ class InstallError(RuntimeError):
         self.not_restored = not_restored
 
 
-def install_into_repo(repo: Path, config_path: Path) -> bool:
+def install_into_repo(repo: Path, config_path: Path, partition: str | None = None) -> bool:
     """Add the entries, install and verify the drivers, register the repo.
 
     All or nothing: any failure restores the files and raises ``InstallError``.
@@ -301,7 +321,7 @@ def install_into_repo(repo: Path, config_path: Path) -> bool:
     snapshot = snapshot_repo_state(repo, config_path)
     step = "merge config"
     try:
-        added = merge_into(config_path)
+        added = merge_into(config_path, partition)
         # A leftover AXON block would run capture twice: pre-commit keeps running
         # the hook it replaces ("migration mode").
         step = "strip old AXON hooks"

@@ -36,7 +36,9 @@ _R = TypeVar("_R")
 
 PARTITIONS = ("client", "employer", "personal")
 EMPLOYER = "employer"
-#: What `[origin unknown]` items are: rows written before migration 0013 and adopted.
+#: The mark of an item with no declared origin: a row written before migration 0013 and
+#: adopted. Every read puts it before the item's text, so no surface delivers it as one
+#: with an origin.
 ORIGIN_UNKNOWN = "[origin unknown]"
 
 _AGENT = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -173,11 +175,6 @@ def read_partition() -> str:
     if replaying is not None:
         return replaying.partition
     return check_partition(_read().partition)
-
-
-#: The mark of an item with no declared origin (a legacy item, adopted): every read
-#: puts it before the item's text, so no surface delivers it as one with an origin.
-ORIGIN_UNKNOWN = "[origin unknown]"
 
 
 def marked(text: str, row: Mapping[str, Any]) -> str:

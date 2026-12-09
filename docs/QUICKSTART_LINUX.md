@@ -99,8 +99,11 @@ axon hooks install --apply --partition personal --path /path/to/your-repo
 
 Do not export `AXON_PARTITION` in a shell profile (`~/.bashrc`, `~/.profile`, `.env.local`).
 That is a machine default: every process would write in that partition without saying so,
-which is what this rule exists to prevent. The git hook block sets the variable even when
-empty, so a value the shell exported never reaches the hook. A partition keeps reads apart
+which is what this rule exists to prevent. Every hook definition AXON writes or prints (the
+git block, the pre-commit entry, the husky or custom snippet) sets the variable, empty
+when no partition was given, so a value the shell exported never reaches the hook. With
+pre-commit, `--apply` needs `--partition`; entries from before the partitions, or for
+another one, make it refuse until you remove them. A partition keeps reads apart
 between processes of the same user; it is no boundary against that user, who can read the
 database directly ([storage](storage.md#migration-0013-partition-and-provenance)).
 

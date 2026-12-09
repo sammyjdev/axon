@@ -36,13 +36,15 @@ class TestEntry:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(sys, "executable", "/opt/my env/bin/python")
-        text = "repos:\n" + axon_repo_entry()
+        text = "repos:\n" + axon_repo_entry("personal")
         assert (
-            """        entry: "'/opt/my env/bin/python' -m axon.hooks.git_event commit"\n"""
+            """        entry: "env AXON_PARTITION=personal '/opt/my env/bin/python'"""
+            """ -m axon.hooks.git_event commit"\n"""
             in text
         )
         for hook in yaml.safe_load(text)["repos"][0]["hooks"]:
-            assert shlex.split(hook["entry"])[0] == "/opt/my env/bin/python"
+            assert shlex.split(hook["entry"])[:3] == [
+                "env", "AXON_PARTITION=personal", "/opt/my env/bin/python"]
 
 
 class TestDryRun:

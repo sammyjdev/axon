@@ -201,7 +201,7 @@ def test_driver_modules_are_known():
 
 
 def _precommit_entries() -> dict[str, str]:
-    (repo,) = yaml.safe_load("repos:\n" + axon_repo_entry())["repos"]
+    (repo,) = yaml.safe_load("repos:\n" + axon_repo_entry("personal"))["repos"]
     return {hook["id"]: hook["entry"] for hook in repo["hooks"]}
 
 
@@ -228,7 +228,7 @@ def test_each_driver_skips_under_tree(
         else:
             signal_commit(repo)
         command = (
-            ["sh", "-c", wrapper_text("post-commit")] if driver == "husky"
+            ["sh", "-c", wrapper_text("post-commit", "personal")] if driver == "husky"
             else shlex.split(_precommit_entries()[driver])
         )
         # S603: argv list; every argument comes from these tests or the installed AXON

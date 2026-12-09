@@ -37,7 +37,7 @@ def test_skip_line_reaches_git_stderr(tmp_path: Path, monkeypatch: pytest.Monkey
 @pytest.mark.parametrize("hook", sorted(HOOKS))
 def test_husky_wrapper_keeps_stderr(hook: str):
     assert wrapper_text(hook).splitlines()[1] == (
-        f"{sys.executable} -m axon.hooks.git_event {HOOKS[hook]} || true"
+        f"AXON_PARTITION='' {sys.executable} -m axon.hooks.git_event {HOOKS[hook]} || true"
     )
 
 

@@ -58,8 +58,10 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _run(repo: Path, *args: str):
+    # `--apply` needs the partition the entries carry (Fase 3)
+    extra = ("--partition", "personal") if "--apply" in args else ()
     with patch("os.isatty", return_value=True):
-        return runner.invoke(app, ["hooks", "install", "--path", str(repo), *args])
+        return runner.invoke(app, ["hooks", "install", "--path", str(repo), *args, *extra])
 
 
 def _registry_file() -> Path:
@@ -84,14 +86,14 @@ def _appendix_a() -> bytes:
     hooks:
       - id: axon-post-commit
         name: AXON post-commit capture
-        entry: "{py} -m axon.hooks.git_event commit"
+        entry: "env AXON_PARTITION=personal {py} -m axon.hooks.git_event commit"
         language: system
         stages: [post-commit]
         always_run: true
         pass_filenames: false
       - id: axon-post-merge
         name: AXON post-merge capture pulled signal commits
-        entry: "{py} -m axon.hooks.git_event post-merge"
+        entry: "env AXON_PARTITION=personal {py} -m axon.hooks.git_event post-merge"
         language: system
         stages: [post-merge]
         always_run: true
@@ -139,7 +141,7 @@ def test_apply_installs_drivers_and_registers_repo(repo: Path) -> None:
 
 
 def test_rerun_with_entries_present_installs_missing_drivers(repo: Path) -> None:
-    before = ("repos:\n" + axon_repo_entry()).encode()
+    before = ("repos:\n" + axon_repo_entry("personal")).encode()
     (repo / _CFG).write_bytes(before)
 
     result = _run(repo, "--apply")
@@ -341,7 +343,7 @@ def test_a_symlinked_hook_is_restored_as_a_symlink(
 
 
 def test_dry_run_reports_entries_already_present(repo: Path) -> None:
-    (repo / _CFG).write_bytes(("repos:\n" + axon_repo_entry()).encode())
+    (repo / _CFG).write_bytes(("repos:\n" + axon_repo_entry("personal")).encode())
     before = _files(repo)
 
     result = _run(repo)

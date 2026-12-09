@@ -1365,7 +1365,9 @@ def hooks_install(
         if not cfg.exists():
             cfg = repo_root / ".pre-commit-config.yml"
         if apply:
-            _install_precommit(repo_root, cfg)
+            # the entry is where the hook's process gets its partition: none, no install
+            provenance.check_partition(partition)
+            _install_precommit(repo_root, cfg, partition)
             return
         from axon.hooks.precommit_integration import (
             has_axon_entries,
@@ -1373,7 +1375,7 @@ def hooks_install(
             load_precommit_config,
         )
 
-        typer.echo(pc_msg(cfg))
+        typer.echo(pc_msg(cfg, partition))
         typer.echo(f"would run: {' '.join(install_command(cfg.name))}")
         try:
             present = has_axon_entries(load_precommit_config(cfg))
@@ -1384,7 +1386,7 @@ def hooks_install(
         return
 
     if toolchain is Toolchain.HUSKY:
-        typer.echo(husky_msg())
+        typer.echo(husky_msg(partition))
         if apply:
             typer.echo(
                 "\n[axon] husky requires manual paste — AXON refuses to "
@@ -1403,7 +1405,7 @@ def hooks_install(
 
         for event in HOOKS:
             typer.echo(f"# .git/hooks/{event}:")
-            typer.echo(wrapper_text(event).rstrip())
+            typer.echo(wrapper_text(event, partition).rstrip())
             typer.echo("")
         return
 
@@ -1425,7 +1427,7 @@ def hooks_install(
         typer.echo("Run again with --apply to write to .git/hooks/.")
 
 
-def _install_precommit(repo_root: Path, cfg: Path) -> None:
+def _install_precommit(repo_root: Path, cfg: Path, partition: str) -> None:
     from axon.hooks.precommit_integration import (
         InstallError,
         install_into_repo,
@@ -1448,7 +1450,7 @@ def _install_precommit(repo_root: Path, cfg: Path) -> None:
         raise typer.Exit(1)
 
     try:
-        added = install_into_repo(repo_root, cfg)
+        added = install_into_repo(repo_root, cfg, partition)
     except InstallError as exc:
         typer.echo(f"[axon] hooks install failed: {exc}", err=True)
         typer.echo(f"[axon] restored: {', '.join(exc.restored) or 'nothing changed'}", err=True)
