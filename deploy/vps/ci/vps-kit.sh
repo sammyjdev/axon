@@ -133,7 +133,8 @@ step "restart Postgres, then axon-mcp; axon_health"
 systemctl restart postgresql@16-main
 systemctl restart axon-mcp
 for _ in $(seq 1 30); do
-    if call_ok axon_health '{}' >/dev/null 2>&1; then break; fi
+    # A subshell: a failed try must not reach `die` of this shell.
+    if (call_ok axon_health '{}') >/dev/null 2>&1; then break; fi
     sleep 1
 done
 call_ok axon_health '{}'

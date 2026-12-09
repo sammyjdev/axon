@@ -53,12 +53,12 @@ if ! psql_at -c "SELECT 1" >/dev/null; then
     exit 1
 fi
 
-before=$(state)
+before=$(state | tr "\n" " ")
 if [ "$CHECK" -eq 1 ]; then
     note "check: would apply sql/roles.sql (roles now: ${before:-none})"
 else
     psql_at -f "$HERE/sql/roles.sql" >/dev/null
-    after=$(state)
+    after=$(state | tr "\n" " ")
     if [ "$before" != "$after" ]; then
         changed "roles applied (axon_owner, axon_migrate, axon_app)"
     fi
