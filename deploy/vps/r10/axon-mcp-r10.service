@@ -1,0 +1,31 @@
+# AXON MCP for the R10 usage test (chain 20261215-axon-r10-teste-uso, crit 10; door 1): the
+# unit axon-mcp.service with port 8767, the overlay /etc/axon/axon-r10.env (AXON_AGENT=jay,
+# AXON_ENGINE=/var/lib/axon/r10) and its own credential `axon-mcp-r10-token`. No [Install]:
+# started by hand for the test, removed by G-R6. Bound to 127.0.0.1:8767 only.
+[Unit]
+Description=AXON memory MCP for the R10 test (streamable HTTP on 127.0.0.1:8767)
+Wants=postgresql@16-main.service
+After=postgresql@16-main.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=axon
+Group=axon
+UMask=0027
+EnvironmentFile=/etc/axon/axon.env
+EnvironmentFile=/etc/axon/axon-r10.env
+Environment=AXON_MCP_TOKEN_FILE=%d/axon-mcp-r10-token
+LoadCredentialEncrypted=axon-mcp-r10-token
+ExecStart=/opt/axon/venv/bin/axon serve --transport http --host 127.0.0.1 --port 8767 --tools memory
+Restart=always
+RestartSec=5s
+MemoryHigh=192M
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/axon
+IPAddressDeny=any
+IPAddressAllow=localhost
