@@ -21,6 +21,8 @@ from pathlib import Path
 import pytest
 
 import axon
+from axon.cli.setup import _write_mcp_section
+from axon.cli.setup_session import SetupSession
 from axon.config.runtime import (
     _load_toml_payload,
     _load_toml_runtime_overrides,
@@ -289,3 +291,37 @@ def test_setup_target_in_a_deleted_folder_cannot_be_written(
         target.write_text("[runtime]\n", encoding="utf-8")
 
     assert _tree(tmp_path) == before
+
+
+# `axon setup` ends in `_write_mcp_section(session, get_axon_config_path())`; the wizard's
+# questions come first and are not part of criterion 4, so the writer is called directly.
+
+
+def test_setup_writer_in_a_deleted_folder_fails_and_writes_nothing(
+    tmp_path: Path, no_axon_config: None, monkeypatch: pytest.MonkeyPatch
+):
+    folder = tmp_path / "gone"
+    folder.mkdir()
+    before = _tree(tmp_path) - {folder}
+    monkeypatch.chdir(folder)
+    folder.rmdir()
+
+    with pytest.raises(OSError):
+        _write_mcp_section(SetupSession(), get_axon_config_path())
+
+    assert _tree(tmp_path) == before
+
+
+def test_setup_writer_in_a_folder_of_mode_000_fails_and_writes_nothing(
+    no_axon_config: None, sealed_cwd: Path
+):
+    _refuse_root()
+    with pytest.raises(OSError):
+        _write_mcp_section(SetupSession(), get_axon_config_path())
+
+    sealed_cwd.chmod(0o700)
+    assert sorted(p.name for p in sealed_cwd.iterdir()) == ["axon.toml"]
+    assert (sealed_cwd / "axon.toml").read_text(encoding="utf-8") == (
+        '[runtime]\nmode = "minimal"\n'
+    )
+    assert sorted(p.name for p in sealed_cwd.parent.iterdir()) == ["sealed"]

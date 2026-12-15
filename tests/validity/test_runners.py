@@ -116,6 +116,17 @@ def test_valnum_writes_the_result_shape(tmp_path: Path, rules_repo: Path):
     assert sum(json.loads(x)["right"] for x in per_case) == result["right"]
 
 
+# The message each refusal gives: the run stops for the reason under test, not another.
+_REFUSAL = {
+    "class": "class must be 'pos-value-num'",
+    "few": "at least 12 templates are needed",
+    "no-n": "{n} must appear exactly once",
+    "two-n": "{n} must appear exactly once",
+    "one-number": "at least 2 different numbers are needed",
+    "dirty": "src/axon/validity has uncommitted changes",
+}
+
+
 @pytest.mark.parametrize("why", ["class", "few", "no-n", "two-n", "one-number", "dirty"])
 def test_valnum_refuses_before_writing(why: str, tmp_path: Path, rules_repo: Path):
     data = _templates(12)
@@ -135,4 +146,6 @@ def test_valnum_refuses_before_writing(why: str, tmp_path: Path, rules_repo: Pat
         )
     done, out = _run(tmp_path, rules_repo, data)
     assert done.returncode != 0
+    assert _REFUSAL[why] in done.stderr, done.stderr[-2000:]
+    assert "Traceback" not in done.stderr
     assert not out.exists()

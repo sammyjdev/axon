@@ -200,6 +200,12 @@ def _number_names_entity(
       word; or the number ends its clause or comes right before a function word.
     - Ambiguous zone (content, W, number, content: "keeps 24 warm connections"): value, for
       every W, as the frozen M3 set reads it.
+
+    Known limit (Rita's F1 on PR #259): a number that names a thing inside the ambiguous zone
+    is read as a value too, so "Build job 4410 failed" and "Build job 4411 failed" are one
+    fact and the older is labelled superseded. Without a noun list the zone cannot tell
+    "job 4410" from "keeps 24"; reading it as an entity fails three M3 gates. "#4410" keeps
+    the number in the key. Pinned by tests/fase4/test_s3_entity_numbers.py.
     """
     if _HASH_BEFORE.search(gap_before):
         return True

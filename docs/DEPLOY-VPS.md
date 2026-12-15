@@ -108,8 +108,15 @@ Criterion 11 failed twice (Q-M3, recorded as failed, no third try):
 | 1 | be0cdd15 | 12 by Vera (sha 550df09b) | m3-entnum-20261219 | 20/60 = 0.333 (Wilson UB95 0.459) |
 | 2 | 7593d369 | 16 by Vera (sha 1e5d6415) | m3-entnum-20261219-b | 50/80 = 0.625 (Wilson UB95 0.723) |
 
-The measured limit: two facts that differ only in the number naming an entity ("Worker 3"
-and "Worker 4") are read as one fact, and the older is labelled superseded, unless the noun
-is in the closed `ENTITY_WORDS` list of `validity/facts.py` or the number follows `#`. A
-closed list did not reach blind templates. Criterion 10 passes (all Q4 gates on the frozen
-M3, both rules shas). A structural rule is a chain of its own.
+The limit those runs measured: two facts that differ only in the number naming an entity
+("Worker 3" and "Worker 4") were read as one fact, and the older was labelled superseded,
+unless the noun was in a closed list of nouns or the number followed `#`. A closed list did
+not reach blind templates. Criterion 10 passed (all Q4 gates on the frozen M3, both rules
+shas).
+
+The chain `axon-i01-estrutural` (PR #259) removed the noun list: `validity/facts.py` now
+places a number by its position in the clause, with closed lists of function words only. Its
+known limit: in "content, word, number, content" ("Build job 4410 failed") the number is read
+as a value, so two such items are one fact; `#4410` keeps it in the key. Its blind measures
+(criteria 10 to 12 of that plan) run on the final rules sha. The labels stay off until
+Sammy turns them on in a G-ops step.

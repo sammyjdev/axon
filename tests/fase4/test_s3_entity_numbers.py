@@ -98,6 +98,18 @@ def test_value_zone_and_ambiguous_zone_are_values(a, b):
     assert not _entity(a, b)
 
 
+def test_the_ambiguous_zone_reads_an_entity_as_a_value_the_known_limit():
+    # Rita's F1 on PR #259: in content, W, number, content the number is a value for every
+    # W (criterion 7), so a number that names a thing there is read as a value. The two
+    # items below are one fact and validity/table.py marks the older one superseded. The
+    # plan leaves this zone to the builder's choice, pinned by criterion 10; reading it as
+    # an entity fails three M3 gates (dev run, PR #259 body). Write "job #4410" to keep it.
+    fa, fb = fact_of("Build job 4410 failed"), fact_of("Build job 4411 failed")
+    assert fa.key == fb.key == "build job <v> failed"
+    assert (fa.values, fb.values) == (("4410",), ("4411",))
+    assert _entity("Build job #4410 failed", "Build job #4411 failed")
+
+
 @pytest.mark.parametrize(("a", "b"), [
     ("Postgres listens on port 5432", "Postgres listens on port 55432"),
     ("closed widget 12, then left", "closed widget 13, then left"),
