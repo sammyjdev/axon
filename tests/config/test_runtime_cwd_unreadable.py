@@ -28,6 +28,7 @@ from axon.config.runtime import (
     get_axon_config_path,
     use_profile,
 )
+from tests._netguard import child_env
 
 _AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 _ROOT_MESSAGE = (
@@ -191,7 +192,7 @@ def _help(folder: Path, how: str) -> subprocess.CompletedProcess[str]:
         [sys.executable, "-c", _help_code(), str(folder), how],
         capture_output=True,
         text=True,
-        env=_help_env(),
+        env=child_env(_help_env()),
         timeout=120,
         check=False,
     )
