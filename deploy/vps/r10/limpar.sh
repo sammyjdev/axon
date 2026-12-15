@@ -54,7 +54,7 @@ for origin in $ORIGINS; do
         exit 1
     fi
     echo "$origin: $exported"
-    ids=$(printf '%s\n' "$listed" | awk '$1 ~ /^dec-[0-9]+$/ && $2 ~ /^[0-9a-f]{8}$/ {print $1 " " $2}')
+    ids=$(printf '%s\n' "$listed" | awk '$1 ~ /^dec-[0-9][0-9][0-9]+$/ && $2 ~ /^[0-9a-f]{8}$/ {print $1 " " $2}')
     while read -r id sha; do
         [ -n "$id" ] || continue
         as_axon "$AXONCTL" forget --project "$PROJECT" --id "$id" >/dev/null

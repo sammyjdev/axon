@@ -156,17 +156,17 @@ def _calls(fake: dict[str, Path]) -> list[str]:
             if line.startswith("axonctl ")]
 
 
-SEEDS = [(f"dec-{40 + n}", "import-openbot", f"{n:08x}") for n in range(13)]
+SEEDS = [(f"dec-{140 + n}", "import-openbot", f"{n:08x}") for n in range(13)]
 
 
 def test_it_exports_both_origins_forgets_every_id_and_leaves_nothing(fake) -> None:
-    _seed(fake, [*SEEDS, ("dec-90", "jay", "abcdef01")])
+    _seed(fake, [*SEEDS, ("dec-190", "jay", "abcdef01")])
     done = _limpar(fake)
     assert done.returncode == 0, done.stderr
     out = done.stdout.splitlines()
     assert out[0] == "import-openbot: exported 13"
     assert out[1:14] == [f"forgotten {i} {s}" for i, _, s in SEEDS]
-    assert out[14:] == ["jay: exported 1", "forgotten dec-90 abcdef01", "decisions: 0"]
+    assert out[14:] == ["jay: exported 1", "forgotten dec-190 abcdef01", "decisions: 0"]
     assert "SECRET" not in done.stdout + done.stderr
     calls = _calls(fake)
     exports = [c for c in calls if " export " in c]
@@ -178,7 +178,7 @@ def test_it_exports_both_origins_forgets_every_id_and_leaves_nothing(fake) -> No
         assert f" --out {fake['tmp']}/" in call
     forgets = [c for c in calls if " forget " in c]
     assert forgets == [f"axonctl cwd=/ forget --project openbot-jay --id {i}"
-                       for i in [s[0] for s in SEEDS] + ["dec-90"]]
+                       for i in [s[0] for s in SEEDS] + ["dec-190"]]
     assert calls[-1] == "axonctl cwd=/ pilot r11 --project openbot-jay"
     log = fake["log"].read_text(encoding="utf-8")
     assert all(line.startswith("runuser cwd=/ ") for line in log.splitlines()
@@ -209,11 +209,11 @@ def test_two_runs_in_a_row_the_second_prints_exported_0(fake) -> None:
 
 
 def test_a_decision_left_exits_1(fake) -> None:
-    _seed(fake, [*SEEDS, ("dec-77", "nora", "11112222")])
+    _seed(fake, [*SEEDS, ("dec-177", "nora", "11112222")])
     done = _limpar(fake)
     assert done.returncode == 1
     assert done.stdout.splitlines()[-1] == "decisions: 1"
-    assert "forgotten dec-77" not in done.stdout
+    assert "forgotten dec-177" not in done.stdout
     assert list(fake["tmp"].iterdir()) == []
 
 
@@ -226,9 +226,28 @@ def test_a_failing_step_exits_1_and_still_removes_the_temporary_folder(fake) -> 
 
 
 def test_only_ids_that_look_like_decisions_are_forgotten(fake) -> None:
-    _seed(fake, [("dec-5", "jay", "0a0b0c0d"), ("x;rm", "jay", "0a0b0c0d"),
-                 ("dec-6", "jay", "NOTASHA8")])
+    # The real forget takes only ^dec-\d{3,}$ (axon.store.memory._ID).
+    _seed(fake, [("dec-105", "jay", "0a0b0c0d"), ("x;rm", "jay", "0a0b0c0d"),
+                 ("dec-106", "jay", "NOTASHA8"), ("dec-5", "jay", "0a0b0c0e"),
+                 ("dec-12", "jay", "0a0b0c0f"), ("dec-1a3", "jay", "0a0b0c10")])
     done = _limpar(fake)
     forgets = [c for c in _calls(fake) if " forget " in c]
-    assert forgets == ["axonctl cwd=/ forget --project openbot-jay --id dec-5"]
-    assert done.returncode == 1  # the two odd rows are left
+    assert forgets == ["axonctl cwd=/ forget --project openbot-jay --id dec-105"]
+    assert done.returncode == 1  # the odd rows are left
+
+
+def test_the_id_filter_matches_the_store_id_rule() -> None:
+    import re  # noqa: PLC0415
+
+    from axon.store.memory import _ID  # noqa: PLC0415
+
+    found = re.search(r"\$1 ~ (/\^dec-[^/]*/)", LIMPAR.read_text(encoding="utf-8"))
+    assert found, "limpar.sh has no id filter"
+    awk = shutil.which("awk") or "/usr/bin/awk"
+    for sample in ("dec-5", "dec-12", "dec-105", "dec-1000", "dec-1a3", "dec-", "x;rm"):
+        kept = subprocess.run(  # noqa: S603 - fixed argv
+            [awk, f"$1 ~ {found.group(1)} {{print $1}}"], input=sample + "\n",
+            capture_output=True, text=True, timeout=10, env=child_env(dict(os.environ)),
+            check=True,
+        ).stdout.strip()
+        assert (kept == sample) is bool(_ID.match(sample)), sample
