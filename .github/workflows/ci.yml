@@ -293,7 +293,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck deploy/vps
-        run: shellcheck -x -P SCRIPTDIR deploy/vps/*.sh deploy/vps/axonctl deploy/vps/ci/*.sh
+        run: shellcheck -x -P SCRIPTDIR deploy/vps/*.sh deploy/vps/axonctl deploy/vps/ci/*.sh deploy/vps/r10/*.sh
 
   # Fase 4 (crit 28): the kit for real, as root, on a disposable ubuntu-24.04 VM, in the
   # G-ops order: packages, Postgres config, users and roles, prepare, unit checks, the
