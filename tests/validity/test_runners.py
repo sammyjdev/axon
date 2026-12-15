@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 import axon
+from tests._netguard import child_env
 
 REPO = Path(__file__).resolve().parents[2]
 RUNNERS = REPO / "benchmarks" / "validity"
@@ -77,7 +78,8 @@ def _run(tmp_path: Path, repo: Path, data: dict) -> tuple[subprocess.CompletedPr
     tpath = tmp_path / "templates.json"
     tpath.write_text(json.dumps(data), encoding="utf-8")
     out = tmp_path / "out"
-    env = {**os.environ, "PYTHONPATH": str(SRC)}
+    inherited = os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")])
+    env = child_env({**os.environ, "PYTHONPATH": inherited})
     done = subprocess.run(  # noqa: S603
         [sys.executable, str(RUNNERS / "valnum.py"), "--templates", str(tpath),
          "--seed", "test-seed", "--rules-repo", str(repo), "--out", str(out)],
