@@ -276,7 +276,9 @@ def test_each_tool_of_the_full_server_is_unknown_tool(client):
     names = sorted(t.name for t in asyncio.run(full.mcp.list_tools()))
     assert len(names) == 16
     assert {"axon_search", "axon_get_context"} <= set(names)
-    for name in [*names, "axon_list", "axon_trace", "axon_supersede", "axon_conflict"]:
+    own = {"axon_recall", "axon_remember", "axon_forget", "axon_health"}
+    extra = ["axon_list", "axon_trace", "axon_supersede", "axon_conflict"]
+    for name in [*(n for n in names if n not in own), *extra]:
         assert _call(client, name, {"project": "openbot-jay", "agent": "jay"}) \
             == (True, "unknown_tool"), name
 
