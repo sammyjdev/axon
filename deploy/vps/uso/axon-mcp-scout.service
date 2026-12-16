@@ -1,0 +1,34 @@
+# AXON memory MCP of the agent scout for permanent use (chain 20261216-axon-uso-3-agentes,
+# crit 7; door 3): the R10 unit with port 8768, the overlay /etc/axon/axon-uso-scout.env
+# (AXON_AGENT=scout, AXON_ENGINE=/var/lib/axon/uso/scout), its own credential
+# `axon-mcp-scout-token` and an [Install] section: enabled at boot. Bound to 127.0.0.1:8768 only.
+[Unit]
+Description=AXON memory MCP of scout (streamable HTTP on 127.0.0.1:8768)
+Wants=postgresql@16-main.service
+After=postgresql@16-main.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=axon
+Group=axon
+UMask=0027
+EnvironmentFile=/etc/axon/axon.env
+EnvironmentFile=/etc/axon/axon-uso-scout.env
+Environment=AXON_MCP_TOKEN_FILE=%d/axon-mcp-scout-token
+LoadCredentialEncrypted=axon-mcp-scout-token
+ExecStart=/opt/axon/venv/bin/axon serve --transport http --host 127.0.0.1 --port 8768 --tools memory
+Restart=always
+RestartSec=5s
+MemoryHigh=192M
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/axon/uso/scout
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

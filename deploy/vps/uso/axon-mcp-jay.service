@@ -1,0 +1,34 @@
+# AXON memory MCP of the agent jay for permanent use (chain 20261216-axon-uso-3-agentes,
+# crit 7; door 3): the R10 unit with port 8767, the overlay /etc/axon/axon-uso-jay.env
+# (AXON_AGENT=jay, AXON_ENGINE=/var/lib/axon/uso/jay), its own credential
+# `axon-mcp-jay-token` and an [Install] section: enabled at boot. Bound to 127.0.0.1:8767 only.
+[Unit]
+Description=AXON memory MCP of jay (streamable HTTP on 127.0.0.1:8767)
+Wants=postgresql@16-main.service
+After=postgresql@16-main.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=axon
+Group=axon
+UMask=0027
+EnvironmentFile=/etc/axon/axon.env
+EnvironmentFile=/etc/axon/axon-uso-jay.env
+Environment=AXON_MCP_TOKEN_FILE=%d/axon-mcp-jay-token
+LoadCredentialEncrypted=axon-mcp-jay-token
+ExecStart=/opt/axon/venv/bin/axon serve --transport http --host 127.0.0.1 --port 8767 --tools memory
+Restart=always
+RestartSec=5s
+MemoryHigh=192M
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/axon/uso/jay
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
