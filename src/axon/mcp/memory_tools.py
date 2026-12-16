@@ -1,6 +1,7 @@
 """The `memory` tool profile of `axon serve` (Fase 4, S4, crit 14-17): exactly four tools.
 
-- `axon_recall(query, limit=5)`: memories of `openbot-<AXON_AGENT>` sharing a word.
+- `axon_recall(query, limit=5)`: memories of `openbot-<AXON_AGENT>` sharing a word, and
+  of `openbot-<name>` for each name of `AXON_READ_ALSO`; each line names its owner.
 - `axon_remember(text)`: store one memory, once per folded text.
 - `axon_forget(id)`: delete one memory of the project and partition.
 - `axon_health()`: Postgres and the vault, as codes only: no message, no path.
@@ -8,11 +9,19 @@
 A failure is an error whose text is one closed code (`empty_text`, `not_found`,
 `schema_behind`, `partition_missing`, `timeout`, `unknown_tool`, ...): no message of the
 store, the database or the caller's text reaches the client or the log.
+
+The read scope (chain 20261216-axon-uso-3-agentes, crit 1-4) comes only from the
+environment of the process: `AXON_AGENT` and `AXON_READ_ALSO`, a comma list of agent
+names. No tool takes an agent, a project or a scope; `axon_remember` and `axon_forget`
+act only on `openbot-<AXON_AGENT>`. A name that is not an agent name fails `axon_recall`
+with `invalid_read_scope` before any read.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,6 +33,8 @@ from axon.observability.traced_tool import current_trace_recorder, error_code, t
 
 MEMORY_TOOLS = ("axon_recall", "axon_remember", "axon_forget", "axon_health")
 RECALL_MAX = 20
+READ_ALSO_ENV = "AXON_READ_ALSO"
+_AGENT_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
 
 class CodedToolError(ToolError):
@@ -68,6 +79,29 @@ def _project() -> str:
     return project_of(require_scope().agent)
 
 
+def _read_also() -> list[str]:
+    """The names of `AXON_READ_ALSO`, checked before any read: absent or empty is none."""
+    raw = os.environ.get(READ_ALSO_ENV, "")
+    if not raw:
+        return []
+    names = raw.split(",")
+    if not all(_AGENT_NAME.fullmatch(name) for name in names):
+        raise CodedToolError("invalid_read_scope")
+    return names
+
+
+def _read_projects(own: str, names: list[str]) -> list[str]:
+    """`own` first, then the project of each name; each project once."""
+    from axon.store.memory import project_of
+
+    projects = [own]
+    for name in names:
+        project = project_of(name)
+        if project not in projects:
+            projects.append(project)
+    return projects
+
+
 def _store():
     from axon.store import process_store
 
@@ -87,21 +121,25 @@ def _fail(exc: Exception) -> ToolError:
 @mcp.tool()
 @traced_tool(risk="read", name="axon_recall")
 async def axon_recall(query: str, limit: int = 5) -> str:
-    """Your memories that share a word with the query: `- <id> (<date>): <text>`."""
+    """Memories that share a word with the query, one per line:
+    `- <id> (<YYYY-MM-DD>): [owner: <agent>] <text>`, where <agent> is the agent that owns
+    the memory."""
     from axon.store.memory import rank, recall_lines
 
     if not 1 <= limit <= RECALL_MAX:
         raise CodedToolError("invalid_limit")
+    names = _read_also()
     try:
-        project = _project()
-        everything = await _store().all_of(project)
+        store = _store()
+        by_project = {p: await store.all_of(p) for p in _read_projects(_project(), names)}
     except Exception as exc:  # noqa: BLE001 - a closed code, never the message
         raise _fail(exc) from None
+    everything = [m for memories in by_project.values() for m in memories]
     found = rank(everything, query, limit)
     _result([m.id for m in found])
     if not found:
         return "no memories matching"
-    return "\n".join(recall_lines(found, everything, project, datetime.now(UTC)))
+    return "\n".join(recall_lines(found, by_project, datetime.now(UTC)))
 
 
 @mcp.tool()
