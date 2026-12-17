@@ -116,8 +116,8 @@ def _resolve_sessions_backend(overrides: dict) -> str:
 
 
 def _load_toml_runtime_overrides() -> dict[str, str]:
-    config_path = get_axon_config_path()
-    if not config_path.exists():
+    config_path = _config_to_read()
+    if config_path is None:
         return {}
 
     payload = tomllib.loads(config_path.read_text(encoding="utf-8"))
@@ -152,22 +152,55 @@ def get_runtime_sources() -> dict[str, str]:
     }
 
 
-def get_axon_config_path() -> Path:
+def _folder_file_exists(path: Path) -> bool:
+    """`path.exists()` for a file of the current folder; a folder that cannot be
+    searched (PermissionError) or no longer exists reads as "no file"."""
+    try:
+        return path.exists()
+    except (PermissionError, FileNotFoundError):
+        return False
+
+
+def _resolve_axon_config_path() -> tuple[Path, bool | None]:
+    """The config path and whether a reader may open it (None: ask `exists()`).
+
+    AXON_CONFIG wins and is checked as before, by the reader, errors included. Without it, a
+    current folder that cannot be searched or was deleted reads as a folder with
+    no `axon.toml` and no `prometheus.toml`; a deleted folder yields the relative
+    `axon.toml`, which no writer can create."""
     config_env = os.environ.get("AXON_CONFIG")
     if config_env:
-        return Path(config_env).expanduser()
-    new_path = Path.cwd() / "axon.toml"
-    legacy_path = Path.cwd() / "prometheus.toml"
+        return Path(config_env).expanduser(), None
+    try:
+        cwd = Path.cwd()
+    except FileNotFoundError:
+        return Path("axon.toml"), False
+    new_path = cwd / "axon.toml"
+    legacy_path = cwd / "prometheus.toml"
     # Compat: read legacy prometheus.toml if axon.toml ainda nao existe.
     # Migration: rename file localmente. Sem warning duro pra nao poluir CLI.
-    if not new_path.exists() and legacy_path.exists():
-        return legacy_path
-    return new_path
+    if _folder_file_exists(new_path):
+        return new_path, True
+    if _folder_file_exists(legacy_path):
+        return legacy_path, True
+    return new_path, False
+
+
+def get_axon_config_path() -> Path:
+    return _resolve_axon_config_path()[0]
+
+
+def _config_to_read() -> Path | None:
+    """The file a reader opens, or None when there is none to read."""
+    config_path, present = _resolve_axon_config_path()
+    if present is None:
+        present = config_path.exists()
+    return config_path if present else None
 
 
 def _load_toml_payload() -> dict:
-    config_path = get_axon_config_path()
-    if not config_path.exists():
+    config_path = _config_to_read()
+    if config_path is None:
         return {}
     return tomllib.loads(config_path.read_text(encoding="utf-8"))
 
