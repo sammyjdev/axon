@@ -317,7 +317,8 @@ def recall_lines(
     """`- <id> (<YYYY-MM-DD>): [owner: <agent>] <text>` per memory, in the order given, with
     the I-01 label before the text when the flag is on. `by_project` holds every memory
     read, per project; a memory's owner is its project's agent, whatever its origin, and
-    its label is computed only from the memories of its own project."""
+    its label is computed only from the memories of its own project. The text is put on
+    one line, so a line break in it cannot forge a line with another owner."""
     from axon.config.runtime import recall_validity_labels
     from axon.recall import validity_labels
 
@@ -335,6 +336,12 @@ def recall_lines(
     return [
         f"- {m.id} ({m.created_at.astimezone(UTC).date().isoformat()}):"
         f" [owner: {owner_of(project_by_id[m.id])}]"
-        f" {validity_labels.with_label(m.text, labels.get(m.id))}"
+        f" {_one_line(validity_labels.with_label(m.text, labels.get(m.id)))}"
         for m in memories
     ]
+
+
+def _one_line(text: str) -> str:
+    """`text` on one line: every line break `str.splitlines` knows (`\\n`, `\\r`, `\\u2028`,
+    ...) becomes a space, so a stored text can never forge another recall line."""
+    return " ".join(text.splitlines())
