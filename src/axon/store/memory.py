@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -306,27 +306,42 @@ def rank(memories: list[Memory], query: str, limit: int) -> list[Memory]:
     return [m for _, m in scored[:limit]]
 
 
-def recall_lines(
-    memories: list[Memory], everything: list[Memory], project: str, now: datetime
-) -> list[str]:
-    """`- <id> (<YYYY-MM-DD>): <text>` per memory, with the I-01 label before the text when
-    the flag is on; the labels are those of `everything`, the project's memories."""
-    from axon.config.runtime import recall_validity_labels
+def owner_of(project: str) -> str:
+    """The agent that owns the memories of `project`: its name without `openbot-`."""
+    return project.removeprefix(PROJECT_PREFIX)
 
+
+def recall_lines(
+    memories: list[Memory], by_project: Mapping[str, list[Memory]], now: datetime
+) -> list[str]:
+    """`- <id> (<YYYY-MM-DD>): [owner: <agent>] <text>` per memory, in the order given, with
+    the I-01 label before the text when the flag is on. `by_project` holds every memory
+    read, per project; a memory's owner is its project's agent, whatever its origin, and
+    its label is computed only from the memories of its own project. The text is put on
+    one line, so a line break in it cannot forge a line with another owner."""
+    from axon.config.runtime import recall_validity_labels
+    from axon.recall import validity_labels
+
+    project_by_id = {m.id: p for p, items in by_project.items() for m in items}
     labels: dict[str, str] = {}
     if recall_validity_labels() and memories:
-        from axon.recall.validity_labels import decision_labels
-
-        decisions = [
-            Decision(id=m.id, timestamp=m.created_at, agent="manual", repo=project,
-                     summary=m.text[:SUMMARY_MAX_LEN], status="active")
-            for m in everything
-        ]
-        labels = decision_labels(decisions, project, now)
-    from axon.recall.validity_labels import with_label
+        for project in dict.fromkeys(project_by_id[m.id] for m in memories):
+            decisions = [
+                Decision(id=m.id, timestamp=m.created_at, agent="manual", repo=project,
+                         summary=m.text[:SUMMARY_MAX_LEN], status="active")
+                for m in by_project[project]
+            ]
+            labels.update(validity_labels.decision_labels(decisions, project, now))
 
     return [
         f"- {m.id} ({m.created_at.astimezone(UTC).date().isoformat()}):"
-        f" {with_label(m.text, labels.get(m.id))}"
+        f" [owner: {owner_of(project_by_id[m.id])}]"
+        f" {_one_line(validity_labels.with_label(m.text, labels.get(m.id)))}"
         for m in memories
     ]
+
+
+def _one_line(text: str) -> str:
+    """`text` on one line: every line break `str.splitlines` knows (`\\n`, `\\r`, `\\u2028`,
+    ...) becomes a space, so a stored text can never forge another recall line."""
+    return " ".join(text.splitlines())
