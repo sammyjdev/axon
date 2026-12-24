@@ -101,6 +101,32 @@ def finish(meta: dict[str, Any], results: dict[str, Any], timing: dict[str, floa
     return doc
 
 
+# --- against the base ---------------------------------------------------------------------
+
+SYNTHETIC_KEYS = ("hit5", "hit1", "new_above_old")
+LME_KEYS = ("any_turn", "all_turns", "any_session")
+
+
+def won_lost(base_rows: list[dict], rows: list[dict], key: str) -> dict[str, int]:
+    """Questions where `key` turned true (won) and turned false (lost), next to the base."""
+    before = {r["qid"]: bool(r[key]) for r in base_rows if key in r}
+    after = {r["qid"]: bool(r[key]) for r in rows if key in r}
+    common = before.keys() & after.keys()
+    return {"won": sum(after[q] and not before[q] for q in common),
+            "lost": sum(before[q] and not after[q] for q in common)}
+
+
+def _versus(per: dict[str, dict], keys: tuple[str, ...]) -> None:
+    if "base" not in per:
+        return
+    for name, res in per.items():
+        if name != "base":
+            res["vs_base"] = {k: won_lost(per["base"]["rows"], res["rows"], k) for k in keys}
+            res["same_top5_as_base"] = sum(
+                a["top5"] == b["top5"] for a, b in zip(per["base"]["rows"], res["rows"],
+                                                         strict=True))
+
+
 # --- synthetic set ---------------------------------------------------------------------------
 
 
@@ -152,12 +178,15 @@ def measure_synthetic(syn: data.Synthetic, names: list[str],
     for scale in scales:
         texts = syn.texts(scale)
         mems = data.build_memories(texts, cut=True)
+        full = data.build_memories(texts, cut=False) if cands.FULL_TEXT & set(names) else mems
         per = {}
         for name in names:
             t = time.perf_counter()
-            rows = synthetic_rows(mems, questions or syn.questions, cands.CANDIDATES[name])
+            given = full if name in cands.FULL_TEXT else mems
+            rows = synthetic_rows(given, questions or syn.questions, cands.CANDIDATES[name])
             timing[f"sintetico.{scale}.{name}"] = time.perf_counter() - t
             per[name] = {"counts": synthetic_counts(rows), "rows": rows}
+        _versus(per, SYNTHETIC_KEYS)
         results[scale] = {"memories": len(mems), "candidates": per}
     return results, timing
 
@@ -189,14 +218,18 @@ def lme_counts(rows: list[dict]) -> dict[str, Any]:
 def measure_lme(path: Path, names: list[str]) -> tuple[dict, dict]:
     rows: dict[str, list] = {n: [] for n in names}
     timing = dict.fromkeys(names, 0.0)
+    need_full = bool(cands.FULL_TEXT & set(names))
     for q in data.lme_questions(path):
         mems = data.lme_memories(q.turns, cut=True)
+        full = data.lme_memories(q.turns, cut=False) if need_full else mems
         for name in names:
             t = time.perf_counter()
-            top = [m.id for m in cands.CANDIDATES[name](mems, q.query, K)]
+            given = full if name in cands.FULL_TEXT else mems
+            top = [m.id for m in cands.CANDIDATES[name](given, q.query, K)]
             timing[name] += time.perf_counter() - t
             rows[name].append(lme_row(q, top))
     results = {n: {"counts": lme_counts(rows[n]), "rows": rows[n]} for n in names}
+    _versus(results, LME_KEYS)
     return results, {f"lme.{n}": v for n, v in timing.items()}
 
 
@@ -235,6 +268,7 @@ def run_sample(names: list[str] | None = None) -> dict[str, Any]:
         rows = synthetic_rows(mems, qs, cands.CANDIDATES[name])
         timing[name] = time.perf_counter() - t
         per[name] = {"counts": synthetic_counts(rows), "rows": rows}
+    _versus(per, SYNTHETIC_KEYS)
     meta = condition({"sample": data.sha256_file(data.SAMPLE)}, {"set": "amostra",
                                                                  "candidates": names})
     return finish(meta, {"amostra": per}, timing)
