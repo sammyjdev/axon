@@ -173,7 +173,9 @@ def synthetic_counts(rows: list[dict]) -> dict[str, Any]:
 
 def measure_synthetic(syn: data.Synthetic, names: list[str],
                       scales: Iterable[str] = ("1k", "10k"),
-                      questions: list[dict] | None = None) -> tuple[dict, dict]:
+                      questions: list[dict] | None = None,
+                      fns: dict[str, Rank] | None = None) -> tuple[dict, dict]:
+    fns = fns or cands.CANDIDATES
     results, timing = {}, {}
     for scale in scales:
         texts = syn.texts(scale)
@@ -183,7 +185,7 @@ def measure_synthetic(syn: data.Synthetic, names: list[str],
         for name in names:
             t = time.perf_counter()
             given = full if name in cands.FULL_TEXT else mems
-            rows = synthetic_rows(given, questions or syn.questions, cands.CANDIDATES[name])
+            rows = synthetic_rows(given, questions or syn.questions, fns[name])
             timing[f"sintetico.{scale}.{name}"] = time.perf_counter() - t
             per[name] = {"counts": synthetic_counts(rows), "rows": rows}
         _versus(per, SYNTHETIC_KEYS)
@@ -215,7 +217,9 @@ def lme_counts(rows: list[dict]) -> dict[str, Any]:
             "silent_abs": count(sum(r["top5"] == [] for r in ab), len(ab))}
 
 
-def measure_lme(path: Path, names: list[str]) -> tuple[dict, dict]:
+def measure_lme(path: Path, names: list[str],
+                fns: dict[str, Rank] | None = None) -> tuple[dict, dict]:
+    fns = fns or cands.CANDIDATES
     rows: dict[str, list] = {n: [] for n in names}
     timing = dict.fromkeys(names, 0.0)
     need_full = bool(cands.FULL_TEXT & set(names))
@@ -225,7 +229,7 @@ def measure_lme(path: Path, names: list[str]) -> tuple[dict, dict]:
         for name in names:
             t = time.perf_counter()
             given = full if name in cands.FULL_TEXT else mems
-            top = [m.id for m in cands.CANDIDATES[name](given, q.query, K)]
+            top = [m.id for m in fns[name](given, q.query, K)]
             timing[name] += time.perf_counter() - t
             rows[name].append(lme_row(q, top))
     results = {n: {"counts": lme_counts(rows[n]), "rows": rows[n]} for n in names}

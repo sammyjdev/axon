@@ -40,3 +40,13 @@ with `PYTHONHASHSEED` 0 and 1, give the same value.
 
 - `base`: the order of master 718d087 (more shared words, then newer, then id), frozen.
 - `produto`: `rank` of the tree being measured.
+
+## Ladder (S2)
+
+- `--tune` chooses `b`, the band and `t` on the development questions only (10k) and writes
+  `regras.json`; its sha256 went to the chain state before any ladder run.
+- `--ladder` climbs base -> A1 (rare words weigh more) -> A2 (A1 with the BM25 length
+  discount) -> A3 (near scores tie, newer first) -> A4 (silence when no memory covers
+  enough of the question), each step once against the last step that entered.
+- Result on 2026-12-24: no step entered (A1 and A2 lose the newer-above-older floor in 10k,
+  4 of 12 against 5; band 0 won, so A3 stayed out; A4 loses hits). `rank` is unchanged.
