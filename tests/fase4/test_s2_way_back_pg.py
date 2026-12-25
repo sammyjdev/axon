@@ -74,9 +74,16 @@ def _way_back(db, *args: str):
     return invoke(["db", "way-back", *args, "--database", db.name], db.env())
 
 
+def _back_from_0015(db) -> None:
+    """0015 goes back before 0014 (axon-gravacao-lenta, crit 18)."""
+    result = _way_back(db, "0015")
+    assert result.exit_code == 0, result.output
+
+
 def test_way_back_0014_keeps_every_item_and_can_be_applied_again(migrated):
     db = migrated
     assert asyncio.run(_app(db.app)) is None
+    _back_from_0015(db)
     before = asyncio.run(_tables(db.admin))
     assert before["function"] is not None and "0014_adopt_definer" in before["versions"]
 
@@ -106,6 +113,7 @@ def test_way_back_0013_with_0014_applied_exits_5(migrated):
 def test_full_refuses_a_partitioned_row_and_read_only_then_runs(migrated):
     db = migrated
     assert asyncio.run(_app(db.app)) is None
+    _back_from_0015(db)
     assert _way_back(db, "0014").exit_code == 0
     before = asyncio.run(_tables(db.admin))
 
@@ -128,6 +136,7 @@ def test_full_refuses_a_partitioned_row_and_read_only_then_runs(migrated):
 
 def test_full_without_a_partitioned_row_drops_the_guard(migrated):
     db = migrated
+    _back_from_0015(db)
     assert _way_back(db, "0014").exit_code == 0
     result = _way_back(db, "0013", "--full")
     assert result.exit_code == 0, result.output

@@ -70,20 +70,21 @@ def status() -> None:
 
 @db_app.command("way-back")
 def way_back(
-    version: str = typer.Argument(..., help="0014 | 0013"),
+    version: str = typer.Argument(..., help="0015 | 0014 | 0013"),
     database: str = typer.Option(..., "--database", help="Must be the DSN's database"),
     read_only: bool = typer.Option(False, "--read-only", help="0013: the read-only form"),
     full: bool = typer.Option(False, "--full", help="0013: the full form"),
 ) -> None:
     """Run a documented way back in one transaction (docs/storage.md). G-ops on a server.
-    Exit 3: another database; 4: --full with a partitioned row; 5: 0013 before 0014."""
+    Exit 3: another database; 4: --full with a partitioned row; 5: 0014 before 0015 or
+    0013 before 0014."""
     from axon.store import wayback
 
     if version == "0013" and read_only == full:
         typer.echo("axon db way-back 0013: give exactly one of --read-only or --full", err=True)
         raise typer.Exit(1)
-    if version == "0014" and (read_only or full):
-        typer.echo("axon db way-back 0014 takes no form", err=True)
+    if version in ("0015", "0014") and (read_only or full):
+        typer.echo(f"axon db way-back {version} takes no form", err=True)
         raise typer.Exit(1)
     owner, _ = _roles()
     mode = "read-only" if read_only else "full" if full else None

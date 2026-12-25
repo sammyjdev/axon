@@ -130,8 +130,13 @@ if [ "$step2" = ok ]; then pass 2; else fail 2 "$step2"; fi
 
 # 3: no grant missing
 expect_exit 3 0 axon_migrate db status
-# 4: the way back of 0014
-expect_exit 4 0 axon_migrate db way-back 0014 --database "$DB"
+# 4: the way back of 0015, then of 0014 (0015 goes back first)
+if axon_migrate db way-back 0015 --database "$DB" >/dev/null 2>&1 \
+    && axon_migrate db way-back 0014 --database "$DB" >/dev/null 2>&1; then
+    pass 4
+else
+    fail 4 way_back
+fi
 # 5: the full way back of 0013, with no partitioned row
 expect_exit 5 0 axon_migrate db way-back 0013 --full --database "$DB"
 # 6: migrate again
@@ -143,7 +148,8 @@ if app_sql "INSERT INTO provenance.process_session
 INSERT INTO decisions (id, frontmatter, created_at, identity_partition, origin_agent,
     origin_session) VALUES ('dec-rehearsal-7', '{}', now(), 'personal', 'rehearsal',
     'rehearsal-7');" >/dev/null; then pass 7; else fail 7 insert; fi
-# 8: --full refused with exit 4 (0014 goes back first)
+# 8: --full refused with exit 4 (0015, then 0014 go back first)
+axon_migrate db way-back 0015 --database "$DB" >/dev/null 2>&1 || true
 axon_migrate db way-back 0014 --database "$DB" >/dev/null 2>&1 || true
 expect_exit 8 4 axon_migrate db way-back 0013 --full --database "$DB"
 # 9: the read-only way back

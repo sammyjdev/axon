@@ -103,8 +103,20 @@ def _at_0012(tmp_path: Path) -> Path:
     return older
 
 
+def _at_0013(tmp_path: Path) -> Path:
+    """The files up to 0013: what 0013 adds, without the later migrations (axon-gravacao-lenta,
+    Settled mid-build Q1)."""
+    upto = tmp_path / "migrations-0013"
+    upto.mkdir()
+    for path in sorted(PG_MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "0014":
+            shutil.copy(path, upto / path.name)
+    return upto
+
+
 def test_0013_keeps_every_row_and_column(tmp_path):
     older = _at_0012(tmp_path)
+    upto_0013 = _at_0013(tmp_path)
 
     async def run(dsn: str) -> None:
         con = await asyncpg.connect(dsn)
@@ -116,8 +128,8 @@ def test_0013_keeps_every_row_and_column(tmp_path):
             before = await _state(con, names)
             assert all(count == _ROWS for count, _ in before.values()), before
 
-            await apply_pg_migrations(con)
-            await apply_pg_migrations(con)  # a second open applies nothing
+            await apply_pg_migrations(con, upto_0013)
+            await apply_pg_migrations(con, upto_0013)  # a second open applies nothing
 
             versions = [
                 r["version"] for r in await con.fetch(

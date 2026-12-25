@@ -68,6 +68,13 @@ async def _next_id(con: asyncpg.Connection) -> str:
     return f"dec-{(value or 0) + 1:03d}"
 
 
+def _fold_digest(text: str | None) -> str:
+    """`axon.store.memory.fold_digest`, imported here (memory imports this module)."""
+    from axon.store.memory import fold_digest
+
+    return fold_digest(text)
+
+
 async def _init_conn(conn: asyncpg.Connection) -> None:
     # Return jsonb as Python dicts (and accept dicts on write).
     await conn.set_type_codec(
@@ -117,15 +124,18 @@ class PostgresDecisionRepository:
                 """
                 INSERT INTO decisions
                     (id, frontmatter, body, vault_path, created_at,
-                    identity_partition, origin_agent, origin_session, origin_commit, source_session)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                    identity_partition, origin_agent, origin_session, origin_commit, source_session,
+                    fold_digest)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                 ON CONFLICT (id) DO UPDATE SET
                     identity_partition=excluded.identity_partition,
                     frontmatter=excluded.frontmatter, body=excluded.body,
-                    vault_path=excluded.vault_path, created_at=excluded.created_at
+                    vault_path=excluded.vault_path, created_at=excluded.created_at,
+                    fold_digest=excluded.fold_digest
                 """,
                 decision.id, decision.model_dump(mode="json"), decision.summary,
                 None, decision.timestamp, *stamp(scope, commit=decision.git_hash),
+                _fold_digest(decision.summary),
             )
 
     async def find_decisions_by_symbol(self, symbol_id: str) -> list[Decision]:
@@ -308,10 +318,12 @@ class PostgresDecisionRepository:
             await con.execute(
                 "INSERT INTO decisions"
                 " (id, frontmatter, body, vault_path, created_at,"
-                " identity_partition, origin_agent, origin_session, origin_commit, source_session)"
-                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                " identity_partition, origin_agent, origin_session, origin_commit, source_session,"
+                " fold_digest)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
                 decision.id, decision.model_dump(mode="json"), decision.summary,
                 None, decision.timestamp, *stamp(scope, commit=decision.git_hash),
+                _fold_digest(decision.summary),
             )
         return decision
 

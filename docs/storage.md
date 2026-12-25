@@ -346,23 +346,43 @@ revoked from `PUBLIC`. With `AXON_OWNER_ROLE` set, `axon partition adopt-legacy`
 in one transaction it counts the legacy rows of the scope, writes the `provenance.adoption`
 row and sets their partition, with the rules above. The app role calling it gets 42501.
 
+### Migration 0015: the digest that `remember` looks up (dec-140)
+
+`0015_fold_digest` adds the nullable column `decisions.fold_digest` and the index
+`decisions_fold_digest_idx (fold_digest, identity_partition, (frontmatter->>'repo'))`. It
+reads and changes no row. The value is the sha256, in hex, of `fold(body).strip()`
+(`axon.store.memory.fold_digest`, the one definition); every writer of `decisions` stores
+it: `remember`, the import of OpenBot memories (digest of the full text), `save_decision`
+(also on its update) and `add_decision`.
+
+`remember` reads only the rows of the project and partition with the same digest or with
+no digest yet, in id order, and still decides the equality of the folded text in Python,
+so the answer is the one a read of every row gave. In the same transaction it fills up to
+1,000 rows of the same project and partition that have an origin and no digest, in id
+order, with `fold_digest IS NULL` in the UPDATE so a value written meanwhile is kept. Rows without an origin are never filled:
+the guard of 0013 keeps them read-only, and the lookup keeps reading them.
+
 ### Ways back as commands
 
 After Fase 4 a way back on a server is a G-ops, run as the migrate role:
 
 ```bash
+axon db way-back 0015 --database axon
 axon db way-back 0014 --database axon
 axon db way-back 0013 --read-only --database axon
 axon db way-back 0013 --full --database axon
 ```
 
-Each runs its block in one transaction, as `AXON_OWNER_ROLE` when set. `0014` drops
+Each runs its block in one transaction, as `AXON_OWNER_ROLE` when set. `0015` drops
+`decisions_fold_digest_idx`, the column `fold_digest` and its `schema_version` row; no
+other column or row changes, and `axon db migrate` brings it back with every digest NULL.
+`0014` drops
 `provenance.adopt_legacy` and its `schema_version` row; no table or row changes. `0013`
 runs the block of "Code downgrade after 0013" (`src/axon/store/migrations/wayback/` holds
 the same text). The commands exit 3 before connecting when `--database` is not the DSN's
 database, 4 with `full_way_back_refused <table> <n>` when `--full` finds a partitioned row,
-and 5 with `way_back_order` when `0013` is asked while `0014` is applied: `0014` goes back
-first.
+and 5 with `way_back_order` when `0014` is asked while `0015` is applied, or `0013` while
+`0014` or `0015` is: `0015` goes back first, then `0014`.
 
 ## Dump, restore check and agent memories (Fase 4)
 

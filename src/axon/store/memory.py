@@ -13,6 +13,7 @@ retry on a new connection when the pooled one is dead.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -43,6 +44,13 @@ def fold(text: str) -> str:
     from axon.validity.facts import fold as _fold
 
     return _fold(text)
+
+
+def fold_digest(text: str | None) -> str:
+    """The `fold_digest` of a body (dec-140): sha256, in hex, of `fold(text).strip()`; no
+    body counts as the empty text. The one definition every writer and the lookup use."""
+    key = fold(text or "").strip()
+    return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def words(text: str) -> set[str]:
@@ -87,6 +95,28 @@ def _memory(row: Any) -> Memory:
 _SELECT = (
     "SELECT id, frontmatter, body, created_at, origin_agent, source_session FROM decisions"
     " WHERE frontmatter->>'repo' = $1 AND identity_partition = $2"
+)
+
+
+#: The rows `remember` compares (dec-140): the same digest, or none yet, in id order. The
+#: equality of the folded text is still decided in Python.
+_LOOKUP = (
+    "SELECT id, body FROM decisions"
+    " WHERE frontmatter->>'repo' = $1 AND identity_partition = $2"
+    " AND (fold_digest = $3 OR fold_digest IS NULL) ORDER BY id"
+)
+
+#: Rows of the same project and partition, with an origin and no digest, that one write
+#: fills, in id order (F-06: the `fold_digest IS NULL` in the UPDATE keeps a value another
+#: writer set).
+_BACKFILL_BATCH = 1000
+_BACKFILL_PICK = (
+    "SELECT id, body FROM decisions"
+    " WHERE frontmatter->>'repo' = $1 AND identity_partition = $2"
+    " AND fold_digest IS NULL AND origin_agent IS NOT NULL ORDER BY id LIMIT $3"
+)
+_BACKFILL_SET = (
+    "UPDATE decisions SET fold_digest = $2 WHERE id = $1 AND fold_digest IS NULL"
 )
 
 
@@ -142,12 +172,22 @@ class MemoryRepository:
         """One transaction: the same folded text found, or one decision inserted."""
         require_identity(record=False)
         key = fold(body).strip()
+        digest = fold_digest(body)
         async with con.transaction():
             await con.execute("SELECT pg_advisory_xact_lock($1)", _DECISION_ID_LOCK)
-            rows = await con.fetch(_SELECT + " ORDER BY id", project, scope.partition)
-            for row in rows:
-                if fold(row["body"] or "").strip() == key:
-                    return False, row["id"]
+            rows = await con.fetch(_LOOKUP, project, scope.partition, digest)
+            found = next(
+                (row["id"] for row in rows if fold(row["body"] or "").strip() == key), None)
+            # up to `_BACKFILL_BATCH` old rows of this project and partition get their digest
+            # in this transaction; rows without an origin stay as they are (the guard of
+            # 0013 keeps them read-only)
+            old = await con.fetch(
+                _BACKFILL_PICK, project, scope.partition, _BACKFILL_BATCH)
+            if old:
+                await con.executemany(
+                    _BACKFILL_SET, [(r["id"], fold_digest(r["body"])) for r in old])
+            if found is not None:
+                return False, found
             await register_session(con, scope)
             now = datetime.now(UTC)
             decision = Decision(
@@ -157,10 +197,10 @@ class MemoryRepository:
                 "INSERT INTO decisions"
                 " (id, frontmatter, body, vault_path, created_at,"
                 " identity_partition, origin_agent, origin_session, origin_commit,"
-                " source_session)"
-                " VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9)",
+                " source_session, fold_digest)"
+                " VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9, $10)",
                 decision.id, decision.model_dump(mode="json"), body, now,
-                *stamp(scope))
+                *stamp(scope), digest)
             return True, decision.id
 
     async def forget(self, project: str, memory_id: str) -> None:
@@ -224,10 +264,10 @@ class MemoryRepository:
                 "INSERT INTO decisions"
                 " (id, frontmatter, body, vault_path, created_at,"
                 " identity_partition, origin_agent, origin_session, origin_commit,"
-                " source_session)"
-                " VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9)",
+                " source_session, fold_digest)"
+                " VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8, $9, $10)",
                 decision.id, decision.model_dump(mode="json"), text, created_at,
-                *stamp(scope, source_session=source))
+                *stamp(scope, source_session=source), fold_digest(text))
             return True, decision.id
 
     async def written_since(

@@ -1,11 +1,13 @@
-"""`axon db way-back`: the documented ways back of 0014 and 0013 as commands (Fase 4, S2).
+"""`axon db way-back`: the documented ways back of 0015, 0014 and 0013 as commands (Fase 4,
+S2; 0015: axon-gravacao-lenta).
 
 Each runs one block in one transaction, as `AXON_OWNER_ROLE` when it is set (the owner
 holds the function, the triggers and the bookkeeping rows). Exit codes:
 
 - 3: `--database` is not the database of the DSN (checked before any connection);
 - 4: `--full` found a partitioned row (`full_way_back_refused <table> <n>`), nothing changed;
-- 5: `0013` while `0014` is applied (`way_back_order`), nothing changed.
+- 5: `0014` while `0015` is applied, or `0013` while `0014` or `0015` is (`way_back_order`),
+  nothing changed.
 """
 
 from __future__ import annotations
@@ -24,6 +26,10 @@ ITEM_TABLES = (
     "failure_record", "outcome_record", "activity_sessions", "activity_events",
     "activity_evidence_links", "lessons",
 )
+
+
+#: The schema_version row of each way back that takes no form.
+_VERSIONS = {"0015": "0015_fold_digest", "0014": "0014_adopt_definer"}
 
 
 class WayBackRefused(Exception):
@@ -82,21 +88,24 @@ async def _applied(con: asyncpg.Connection, version: str) -> bool:
 async def way_back(
     dsn: str, version: str, *, database: str, mode: str | None, owner_role: str | None
 ) -> str:
-    """Run the way back of `version` ('0014', or '0013' with mode 'read-only'/'full').
+    """Run the way back of `version` ('0015', '0014', or '0013' with mode
+    'read-only'/'full').
     Returns the line to print; raises WayBackRefused with its exit code."""
     check_database(dsn, database)
-    if version == "0014":
-        name = "0014"
+    if version in ("0015", "0014") and mode is None:
+        name = version
     elif version == "0013" and mode in ("read-only", "full"):
         name = "0013_read_only" if mode == "read-only" else "0013_full"
     else:
         raise WayBackRefused(1, "way_back_unknown")
     con = await pg_migrations.owner_connect(dsn)
     try:
+        if version in ("0014", "0013") and await _applied(con, "0015_fold_digest"):
+            raise WayBackRefused(5, "way_back_order: run axon db way-back 0015 first")
         if version == "0013" and await _applied(con, "0014_adopt_definer"):
             raise WayBackRefused(5, "way_back_order: run axon db way-back 0014 first")
-        if version == "0014" and not await _applied(con, "0014_adopt_definer"):
-            return "way-back 0014: not applied, nothing to do"
+        if version in ("0015", "0014") and not await _applied(con, _VERSIONS[version]):
+            return f"way-back {version}: not applied, nothing to do"
         await _set_owner(con, owner_role)
         try:
             async with con.transaction():

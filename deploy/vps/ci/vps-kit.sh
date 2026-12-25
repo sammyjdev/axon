@@ -66,7 +66,7 @@ step "G-2b install-axon.sh --stage prepare"
 "$KIT/install-axon.sh" --stage prepare --validity-labels off
 runuser -u axon -- /opt/axon/venv/bin/axon --help >/dev/null
 [ "$(systemctl is-enabled axon-mcp.service || true)" = disabled ] || die "axon-mcp enabled by prepare"
-expect_out "applied 0, pending 14" sh -c \
+expect_out "applied 0, pending 15" sh -c \
     'runuser -u axon-migrate -- /opt/axon/bin/axonctl db status || true'
 done_step
 
@@ -91,7 +91,7 @@ step "G-4 credential and activate"
 )
 "$KIT/install-axon.sh" --stage activate --check
 "$KIT/install-axon.sh" --stage activate
-expect_out "applied 14, pending 0" runuser -u axon-migrate -- /opt/axon/bin/axonctl db status
+expect_out "applied 15, pending 0" runuser -u axon-migrate -- /opt/axon/bin/axonctl db status
 for _ in $(seq 1 30); do
     code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$URL" || true)
     [ "$code" = 401 ] && break
