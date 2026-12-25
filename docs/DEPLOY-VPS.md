@@ -51,9 +51,15 @@ role, credential or package removed, no hold changed, and Postgres is not touche
 Both run as `axon-migrate`, in one transaction, and refuse a database other than the DSN's
 (exit 3) before connecting.
 
-- 0014 (the adoption function): `sudo -u axon-migrate /opt/axon/bin/axonctl db way-back 0014 --database axon`.
+- 0015 (the `fold_digest` column of `decisions` and its index, dec-140):
+  `sudo -u axon-migrate /opt/axon/bin/axonctl db way-back 0015 --database axon`.
+  Every other column and row is kept; `axon_remember` then reads all memories of the
+  project again, as before 0015.
+- 0014 (the adoption function), after 0015's way back (otherwise exit 5 `way_back_order`):
+  `sudo -u axon-migrate /opt/axon/bin/axonctl db way-back 0014 --database axon`.
   The item tables keep their counts and hashes.
-- 0013 (partition and provenance), after 0014's way back (otherwise exit 5 `way_back_order`):
+- 0013 (partition and provenance), after 0015's and 0014's way back (otherwise exit 5
+  `way_back_order`):
   - read-only, the default: `sudo -u axon-migrate /opt/axon/bin/axonctl db way-back 0013 --read-only --database axon`;
   - full: `sudo -u axon-migrate /opt/axon/bin/axonctl db way-back 0013 --full --database axon`,
     refused with exit 4 `full_way_back_refused <table> <n>` while any row has a partition.
