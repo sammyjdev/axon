@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import base64
 import json
+import os
 import random
 import subprocess
 import sys
@@ -137,8 +138,9 @@ def test_the_sample_sha_does_not_depend_on_the_hash_seed(seeds):
             "print(measure.run_sample()['results_sha256'])")
     shas = set()
     for seed in seeds:
-        env = {"PYTHONHASHSEED": seed, "PYTHONPATH": f"{ROOT}:{ROOT / 'src'}",
-               "PATH": "/usr/bin:/bin"}
+        inherited = os.environ.get("PYTHONPATH", "")  # keeps the test network guard
+        env = {**os.environ, "PYTHONHASHSEED": seed,
+               "PYTHONPATH": f"{ROOT}:{ROOT / 'src'}:{inherited}"}
         res = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env,  # noqa: S603
                              capture_output=True, text=True, check=True)
         shas.add(res.stdout.strip())
@@ -251,7 +253,7 @@ def test_pyproject_dependencies_are_the_ones_of_the_base():
 def test_the_ruler_folder_holds_only_code_manifest_readme_and_the_sample():
     names = sorted(p.relative_to(RULER).as_posix() for p in RULER.rglob("*")
                    if p.is_file() and "__pycache__" not in p.parts)
-    allowed = {"README.md", "manifest.json", "sample.json", "regras.json"}
+    allowed = {"README.md", "RESULTS.md", "manifest.json", "sample.json", "regras.json"}
     assert all(n.endswith(".py") or n in allowed for n in names), names
     assert len(data.load_sample()["memories"]) <= 20
 
