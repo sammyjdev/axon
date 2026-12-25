@@ -106,12 +106,14 @@ _LOOKUP = (
     " AND (fold_digest = $3 OR fold_digest IS NULL) ORDER BY id"
 )
 
-#: Rows with an origin and no digest that one write fills, in id order (F-06: the
-#: `fold_digest IS NULL` in the UPDATE keeps a value another writer set).
+#: Rows of the same project and partition, with an origin and no digest, that one write
+#: fills, in id order (F-06: the `fold_digest IS NULL` in the UPDATE keeps a value another
+#: writer set).
 _BACKFILL_BATCH = 1000
 _BACKFILL_PICK = (
-    "SELECT id, body FROM decisions WHERE fold_digest IS NULL"
-    " AND origin_agent IS NOT NULL ORDER BY id LIMIT $1"
+    "SELECT id, body FROM decisions"
+    " WHERE frontmatter->>'repo' = $1 AND identity_partition = $2"
+    " AND fold_digest IS NULL AND origin_agent IS NOT NULL ORDER BY id LIMIT $3"
 )
 _BACKFILL_SET = (
     "UPDATE decisions SET fold_digest = $2 WHERE id = $1 AND fold_digest IS NULL"
@@ -176,9 +178,11 @@ class MemoryRepository:
             rows = await con.fetch(_LOOKUP, project, scope.partition, digest)
             found = next(
                 (row["id"] for row in rows if fold(row["body"] or "").strip() == key), None)
-            # up to `_BACKFILL_BATCH` old rows get their digest in this transaction; rows
-            # without an origin stay as they are (the guard of 0013 keeps them read-only)
-            old = await con.fetch(_BACKFILL_PICK, _BACKFILL_BATCH)
+            # up to `_BACKFILL_BATCH` old rows of this project and partition get their digest
+            # in this transaction; rows without an origin stay as they are (the guard of
+            # 0013 keeps them read-only)
+            old = await con.fetch(
+                _BACKFILL_PICK, project, scope.partition, _BACKFILL_BATCH)
             if old:
                 await con.executemany(
                     _BACKFILL_SET, [(r["id"], fold_digest(r["body"])) for r in old])

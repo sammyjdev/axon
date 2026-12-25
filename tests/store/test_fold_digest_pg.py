@@ -265,6 +265,36 @@ def test_a_write_digests_at_most_1000_old_rows(db):
         db.admin, "SELECT count(*) FROM decisions WHERE fold_digest IS NULL")) == 500
 
 
+async def _undigest_all(admin: str) -> None:
+    """Every row back to no digest, as rows written before the 0015; the guard is off."""
+    import asyncpg
+
+    con = await asyncpg.connect(admin)
+    try:
+        await con.execute("ALTER TABLE public.decisions DISABLE TRIGGER provenance_guard")
+        await con.execute("UPDATE decisions SET fold_digest = NULL")
+    finally:
+        await con.execute(
+            "ALTER TABLE public.decisions ENABLE ALWAYS TRIGGER provenance_guard")
+        await con.close()
+
+
+def test_a_write_digests_only_old_rows_of_its_own_project_and_partition(db, monkeypatch):
+    _as(monkeypatch)
+    _, mine = remember("meu texto")
+    _, other_project = remember("texto de outro projeto", project_of("other"))
+    _as(monkeypatch, partition="employer")
+    _, other_partition = remember("texto de outra particao")
+    asyncio.run(_undigest_all(db.admin))
+    _as(monkeypatch)
+    assert remember("um texto novo")[0] is True
+    rows = asyncio.run(fetch(db.admin, "SELECT id, fold_digest FROM decisions"))
+    digests = {r["id"]: r["fold_digest"] for r in rows}
+    assert digests[mine] == fold_digest("meu texto")
+    assert digests[other_project] is None
+    assert digests[other_partition] is None
+
+
 def test_a_row_without_origin_stays_undigested_and_is_still_found(db):
     asyncio.run(_legacy(db.admin, "dec-001", "Texto Legado"))
     asyncio.run(_legacy(db.admin, "dec-002", None))

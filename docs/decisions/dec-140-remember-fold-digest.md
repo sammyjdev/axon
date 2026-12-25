@@ -17,8 +17,9 @@ sha256, in hex, of `fold(body).strip()`, defined once as `axon.store.memory.fold
 - `remember` reads only the rows of the project and partition with the same digest or no
   digest yet, in id order, and confirms the equality of the folded text in Python. The
   first such row in id order is the answer, as with the full read.
-- In the same transaction each `remember` fills up to 1,000 rows that have an origin and
-  no digest, in id order, with `fold_digest IS NULL` in the UPDATE. Rows without an origin
+- In the same transaction each `remember` fills up to 1,000 rows of its project and
+  partition that have an origin and no digest, in id order, with `fold_digest IS NULL` in
+  the UPDATE. Rows of other projects or partitions are not read. Rows without an origin
   stay NULL (the guard of 0013 keeps them read-only) and are still read by the lookup.
 - The migration reads no row and gathers no statistics. Way back: `axon db way-back 0015`
   (drops the index, the column and the version row; 0014 and 0013 go back only after it).
@@ -38,3 +39,16 @@ sha256, in hex, of `fold(body).strip()`, defined once as `axon.store.memory.fold
    every answer and row (`tests/store/test_remember_differential_pg.py`).
 3. **Reversible.** One column and one index, no data rewritten by the migration; the way
    back removes both and the old code ignores the column.
+
+## Known cost: legacy rows without an origin
+
+Rows without an origin never get a digest, so while a project and partition has them,
+every `remember` still reads and folds them, and the backfill query still looks at them.
+Measured on the same kind of database (10,000 seeded rows, `dec-001`..`dec-5000` made
+legacy, seed 20261225, 2 vCPU AMD EPYC 9355P, Postgres 16.16, 2026-12-25), after the
+5,000 rows with an origin were filled: the median `remember` took 77.8 ms, against 5.9 ms
+with no legacy rows. Median of 50 calls of each step: the lookup fetch 10.7 ms, the
+Python fold of the 5,000 legacy rows 45.7 ms, and the backfill query 7.3 ms (its
+`EXPLAIN (ANALYZE, BUFFERS)` is in `explain-preenchimento.txt` next to the report). This
+cost is accepted for this change (Settled mid-build, 2026-12-25). The number of legacy
+rows in production was not measured. Legacy rows get a follow-up of their own.

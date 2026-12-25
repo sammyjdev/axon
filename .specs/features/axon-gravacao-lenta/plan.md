@@ -1,7 +1,7 @@
 # axon gravação lenta: o `axon_remember` com 10.000 memórias demora no máximo 2 vezes o tempo de 1.000, com o mesmo comportamento?
 
 **Track:** F
-**Settled mid-build:** (Axel, recomendação por delegação, 25/12/2026, decisions.md "Mid-build") Q1 rec: `tests/partition/test_migration_0013.py` pode ser editado só para a 2ª aplicação parar na 0013 (critério 18 ganha esse 4º arquivo). Q2 rec: a migração 0015 usa `ADD COLUMN IF NOT EXISTS` e `CREATE INDEX IF NOT EXISTS` (estilo da 0013), sem editar `tests/store/test_session_timestamptz.py`.
+**Settled mid-build:** (Axel, recomendação por delegação, 25/12/2026, decisions.md "Mid-build") Q1 rec: `tests/partition/test_migration_0013.py` pode ser editado só para a 2ª aplicação parar na 0013 (critério 18 ganha esse 4º arquivo). Q2 rec: a migração 0015 usa `ADD COLUMN IF NOT EXISTS` e `CREATE INDEX IF NOT EXISTS` (estilo da 0013), sem editar `tests/store/test_session_timestamptz.py`. Correção do PR #263, F2 (Axel, por delegação, 25/12/2026, decisions.md "Mid-build/G3"): Q1 (a) rec: o custo da consulta de preenchimento e da busca com linhas legadas sem origem fica aceito neste PR como custo conhecido, com os números no dec-140 e no relatório e a contagem de produção dita como não medida; (b) índice parcial e (c) pular a consulta ficam fora deste plano.
 **Approved** (Axel, por delegação, 24/12/2026): plano aprovado; Q1 = sim, vale o sha256 do bloco `results` (decisions.md, G2).
 **Break the plan:** not owed - trilha F (a rodada Vera + especialista é só da trilha C)
 

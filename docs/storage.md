@@ -358,8 +358,8 @@ it: `remember`, the import of OpenBot memories (digest of the full text), `save_
 `remember` reads only the rows of the project and partition with the same digest or with
 no digest yet, in id order, and still decides the equality of the folded text in Python,
 so the answer is the one a read of every row gave. In the same transaction it fills up to
-1,000 rows that have an origin and no digest, in id order, with `fold_digest IS NULL` in
-the UPDATE so a value written meanwhile is kept. Rows without an origin are never filled:
+1,000 rows of the same project and partition that have an origin and no digest, in id
+order, with `fold_digest IS NULL` in the UPDATE so a value written meanwhile is kept. Rows without an origin are never filled:
 the guard of 0013 keeps them read-only, and the lookup keeps reading them.
 
 ### Ways back as commands
