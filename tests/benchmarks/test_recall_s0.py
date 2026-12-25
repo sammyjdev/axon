@@ -201,10 +201,10 @@ def test_stored_text_is_the_mark_and_the_first_250_characters():
 # --- crit 7: Wilson, checked by hand -------------------------------------------------------
 
 
-@pytest.mark.parametrize(("k", "n", "lo", "hi"), [(24, 40, 45, 74), (21, 40, 37, 67)])
+@pytest.mark.parametrize(("k", "n", "lo", "hi"), [(24, 40, 44.6, 73.65), (21, 40, 37.5, 67.06)])
 def test_wilson_95(k, n, lo, hi):
     a, b = stats.wilson(k, n)
-    assert (round(a), round(b)) == (lo, hi)
+    assert (a, b) == (pytest.approx(lo, abs=0.05), pytest.approx(hi, abs=0.05))
 
 
 def test_wilson_of_nothing_is_zero():

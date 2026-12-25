@@ -116,12 +116,23 @@ def won_lost(base_rows: list[dict], rows: list[dict], key: str) -> dict[str, int
             "lost": sum(before[q] and not after[q] for q in common)}
 
 
+# hit@5 and hit@1 are counted without the pair questions (synthetic_counts): so are won and lost
+HITS_WITHOUT_PAIRS = ("hit5", "hit1")
+
+
+def _counted(rows: list[dict], key: str) -> list[dict]:
+    if key in HITS_WITHOUT_PAIRS:
+        return [r for r in rows if not r.get("pair")]
+    return rows
+
+
 def _versus(per: dict[str, dict], keys: tuple[str, ...]) -> None:
     if "base" not in per:
         return
     for name, res in per.items():
         if name != "base":
-            res["vs_base"] = {k: won_lost(per["base"]["rows"], res["rows"], k) for k in keys}
+            res["vs_base"] = {k: won_lost(_counted(per["base"]["rows"], k),
+                                          _counted(res["rows"], k), k) for k in keys}
             res["same_top5_as_base"] = sum(
                 a["top5"] == b["top5"] for a, b in zip(per["base"]["rows"], res["rows"],
                                                          strict=True))

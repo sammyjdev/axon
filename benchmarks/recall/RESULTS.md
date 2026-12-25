@@ -33,6 +33,9 @@ stay outside the public repo (the data sets cannot be published here).
 - 40 questions give overlapping intervals; A1/A2's gain and A1's one lost pair are within noise.
 - Some development memories are ruler targets too, and 6 of the 12 pairs use development questions.
 - The ruler chose which steps enter, so a final number would be slightly optimistic.
+- The development set (20 answerable) barely tells the values apart: hit@5 6-7/20; b 0.25 and
+  0.5 tied (6/20, 0/20 hit@1) and the smaller-value rule decided, as it did for the A3 bands,
+  which all tied.
 - Invented data is not real use. This is not the official LongMemEval score.
 
 ## Slow write (finding only, nothing fixed)

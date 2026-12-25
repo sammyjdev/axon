@@ -48,3 +48,25 @@ def test_the_sample_run_compares_each_candidate_with_the_base():
     assert vs["hit5"] == {"won": 0, "lost": 0}
     assert doc["results"]["amostra"]["texto-inteiro"]["rows"] == \
         doc["results"]["amostra"]["base"]["rows"]
+
+
+def _row(qid, *, pair=False, hit5=False, hit1=False, nao=False):
+    return {"qid": qid, "top5": ["x"], "answerable": True, "pair": pair, "lang": "en",
+            "hit5": hit5, "hit1": hit1, "new_above_old": nao, "old_in_top5": False,
+            "new_in_top5": nao}
+
+
+def test_won_minus_lost_on_hits_equals_the_change_of_the_counts():
+    # a pair question turns hit@1 and hit@5 on, a non-pair one turns them off and another on:
+    # counts leave the pairs out, so won and lost must leave them out too
+    base = [_row("q1", hit5=True, hit1=True), _row("q2"), _row("p1", pair=True)]
+    new = [_row("q1"), _row("q2", hit5=True, hit1=True),
+           _row("p1", pair=True, hit5=True, hit1=True, nao=True)]
+    per = {"base": {"rows": base}, "new": {"rows": new}}
+    measure._versus(per, measure.SYNTHETIC_KEYS)
+    before, after = measure.synthetic_counts(base), measure.synthetic_counts(new)
+    for key in measure.SYNTHETIC_KEYS:
+        v = per["new"]["vs_base"][key]
+        assert v["won"] - v["lost"] == after[key]["k"] - before[key]["k"], key
+    assert per["new"]["vs_base"]["hit1"] == {"won": 1, "lost": 1}
+    assert per["new"]["vs_base"]["new_above_old"] == {"won": 1, "lost": 0}
