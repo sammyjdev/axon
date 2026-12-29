@@ -285,3 +285,10 @@ def test_sanitize_is_not_the_filter():
     import axon.activity.sanitize as sanitize
 
     assert "secret_filter" not in Path(sanitize.__file__).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("label", ["senha do banco", "password for prod"])
+def test_a_label_cut_from_its_value_by_words_is_a_known_gap(label):
+    # review 6540693060 N2: documented in docs/storage.md as what the filter does not catch;
+    # if a later pattern catches it, update the doc and this test together.
+    assert not secret_filter.has_secret(f"{label}: {VALUE8}")

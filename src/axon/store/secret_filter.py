@@ -8,7 +8,8 @@ connection.
 This is not `axon.activity.sanitize`: that one masks an activity record and may overreach;
 this one refuses a memory, so it must rarely refuse plain text. It reduces the risk, it
 does not remove it. It does not catch a password with no label and no known shape, one
-shorter than 8 characters, or one of letters only (docs/storage.md).
+shorter than 8 characters, one of letters only, or one whose label is cut from the `:` or
+`=` by other words, such as `senha do banco: <value>` (review 6540693060 N2; docs/storage.md).
 
 Shapes (gitleaks v8.30.0 rules as a starting point, F-06):
 - a label (`senha`, `password`, `passwd`, `pwd`, `passphrase`, `segredo`, `secret`,
