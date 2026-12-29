@@ -12,7 +12,9 @@ check now reads a committed list, `memoria_s3_scope.json`:
   branch's check and it skips with that reason; a new protected file from master is not
   in the list, so it never breaks this check.
 - With the base in the clone and HEAD on this branch, `changed` must equal the real diff,
-  so the list cannot go stale without failing here."""
+  so the list cannot go stale without failing here. The diff starts at the branch point:
+  the merge-base with master when it descends from the base (after master is merged in,
+  master's own files are not this branch's changes), else the base itself."""
 
 from __future__ import annotations
 
@@ -44,6 +46,17 @@ def _on_this_branch() -> bool:
     return _git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() == BRANCH
 
 
+def _branch_point() -> str:
+    for ref in ("origin/master", "master"):
+        mb = _git("merge-base", "HEAD", ref)
+        if mb.returncode != 0:
+            continue
+        point = mb.stdout.strip()
+        if _git("merge-base", "--is-ancestor", SCOPE["base"], point).returncode == 0:
+            return point
+    return SCOPE["base"]
+
+
 def test_the_list_is_for_this_base_and_not_empty():
     assert SCOPE["base"] == "34626ea"
     assert SCOPE["changed"], "the branch changes files"
@@ -71,6 +84,6 @@ def test_the_list_matches_the_real_diff_when_the_base_is_here():
         pytest.skip(f"needs a local clone on {BRANCH}")
     if _git("cat-file", "-e", f"{SCOPE['base']}^{{commit}}").returncode != 0:
         pytest.skip(f"base {SCOPE['base']} is not in this clone")
-    diff = _git("diff", "--name-only", SCOPE["base"], "HEAD", "--")
+    diff = _git("diff", "--name-only", _branch_point(), "HEAD", "--")
     assert diff.returncode == 0, diff.stderr
     assert sorted(diff.stdout.split()) == sorted(SCOPE["changed"])
