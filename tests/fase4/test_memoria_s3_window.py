@@ -90,3 +90,12 @@ def test_texts_up_to_250_keep_the_order_of_master():
         query = " ".join(rng.sample(vocab, rng.randint(1, 5)))
         for limit in (1, 5, 20):
             assert rank(memories, query, limit) == today(memories, query, limit)
+
+
+def test_a_word_longer_than_the_window_does_not_raise():
+    # review 6540693060 N1: a query word above 250 characters used to walk `first` past the
+    # last hit (IndexError). A hit wider than the window still counts as itself: 1.
+    long_word = "z" * 300
+    assert window_words({long_word}, "abc " + long_word + " def") == 1
+    assert window_words({long_word, "abc"}, "abc " + long_word) == 1
+    assert window_words({long_word, "abc"}, long_word + " abc") == 1

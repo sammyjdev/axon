@@ -374,9 +374,9 @@ def window_words(wanted: set[str], text: str, size: int = SUMMARY_MAX_LEN) -> in
     hits = [(w.start(), w.end(), w.group()) for w in _WORD.finditer(fold(text))
             if w.group() in wanted]
     best, first, seen = 0, 0, Counter[str]()
-    for _, end, word in hits:
+    for i, (_, end, word) in enumerate(hits):
         seen[word] += 1
-        while end - hits[first][0] > size:
+        while first < i and end - hits[first][0] > size:  # a hit wider than `size` counts alone
             gone = hits[first][2]
             seen[gone] -= 1
             if not seen[gone]:
