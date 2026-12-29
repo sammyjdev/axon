@@ -2,7 +2,8 @@
 project `openbot-<agent>`, in the partition of the process.
 
 - `remember`: store a text as received (up to SUMMARY_MAX_LEN), with no model in the path
-  (D6); the same text after `fold` in the same project and partition is stored once.
+  (D6); the same text after `fold` in the same project and partition is stored once. A
+  text with a secret of a known shape is refused whole (`secret_detected`).
 - `recall`: the decisions of the project that share a word of 3+ characters with the query.
 - `forget`: delete one decision of the project and partition; anything else is `not_found`.
 
@@ -60,11 +61,21 @@ class Memory:
 
 
 class MemoryError(Exception):  # noqa: A001 - the module's own error, never builtins
-    """A refusal with a closed code: `empty_text`, `not_found`."""
+    """A refusal with a closed code: `empty_text`, `not_found`, `secret_detected`."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+def _refuse_secret(text: str) -> None:
+    """`secret_detected` when the whole text holds a secret of a known shape: before the
+    limit, the same-text lookup and any connection (chain 20261228-axon-analise, crit 2, 3).
+    Only the code leaves; never the text or a piece of it."""
+    from axon.store import secret_filter
+
+    if secret_filter.has_secret(text):
+        raise MemoryError("secret_detected")
 
 
 async def _init_conn(con: asyncpg.Connection) -> None:
@@ -132,6 +143,7 @@ class MemoryRepository:
         require_identity(record=False)
         if not text.strip():
             raise MemoryError("empty_text")
+        _refuse_secret(text)
         body = text[:SUMMARY_MAX_LEN]
         pool = await self._ensure_pool()
         return await run_on(pool, lambda con: self._remember_on(con, scope, project, body))
@@ -198,6 +210,7 @@ class MemoryRepository:
             raise MemoryError("wrong_origin")
         if not text.strip():
             raise MemoryError("empty_text")
+        _refuse_secret(text)
         source = f"{SOURCE_PREFIX}{source_id}"
         pool = await self._ensure_pool()
         return await run_on(pool, lambda con: self._import_on(
