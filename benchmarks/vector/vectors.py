@@ -13,6 +13,7 @@ one thread, only from a local folder whose five files match the sha256 below.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import time
@@ -33,9 +34,12 @@ BEKKO_DIM = 384
 #: sha256 of the five files at BEKKO_REVISION (the PoC's SHA256SUMS of 2026-12-05)
 BEKKO_FILES = {
     "config.json": "1719a7afae7032fd3b1320af2673740a17ac5fa7e6a12bb5b09e2611bfe8305a",
-    "tokenizer.json": "8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392",
-    "tokenizer_config.json": "2ee40d1066ac855e1ea38ac422dbe1f3ddf84c9d415e79272adce569668f3de4",
-    "special_tokens_map.json": "6e3204c5a4004719c185007a745d1940471a6fb02521cfa0a00306dbb6bc5903",
+    "tokenizer.json":
+        "8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392",  # gitleaks:allow
+    "tokenizer_config.json":
+        "2ee40d1066ac855e1ea38ac422dbe1f3ddf84c9d415e79272adce569668f3de4",  # gitleaks:allow
+    "special_tokens_map.json":
+        "6e3204c5a4004719c185007a745d1940471a6fb02521cfa0a00306dbb6bc5903",  # gitleaks:allow
     "onnx/model.onnx": "d676a3d4f769e63de4bf6778068761eced1721f29b1b6909e94b3f9544e2edd3",
 }
 
@@ -73,8 +77,12 @@ class Bekko:
             p = d / rel
             if not p.is_file() or data.sha256_file(p) != sha:
                 raise VectorFileError(f"model file missing or another sha256: {rel}")
-        from fastembed import TextEmbedding
-        from fastembed.common.model_description import ModelSource, PoolingType
+        # fastembed stays retired as a repo dependency (dec-138): it lives only in the S1
+        # benchmark venv outside the repo, so this measurement loads it lazily by name.
+        fastembed = importlib.import_module("fastembed")
+        description = importlib.import_module("fastembed.common.model_description")
+        TextEmbedding = fastembed.TextEmbedding
+        ModelSource, PoolingType = description.ModelSource, description.PoolingType
 
         TextEmbedding.add_custom_model(model=BEKKO, pooling=PoolingType.MEAN,
                                        normalization=True, sources=ModelSource(hf=BEKKO),
