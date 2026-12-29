@@ -1,9 +1,10 @@
 """Agent memory as decisions (Fase 4, door 5): one memory is one `active` decision of the
 project `openbot-<agent>`, in the partition of the process.
 
-- `remember`: store a text as received (up to SUMMARY_MAX_LEN), with no model in the path
-  (D6); the same text after `fold` in the same project and partition is stored once. A
-  text with a secret of a known shape is refused whole (`secret_detected`).
+- `remember`: store a text whole, as received, with no model in the path (D6); the same
+  whole text after `fold` in the same project and partition is stored once. A text with a
+  secret of a known shape is refused whole (`secret_detected`); a text longer than
+  `AXON_MEMORY_MAX_CHARS` (default 2000) is refused whole (`text_too_long`), never cut.
 - `recall`: the decisions of the project that share a word of 3+ characters with the query.
 - `forget`: delete one decision of the project and partition; anything else is `not_found`.
 
@@ -14,6 +15,7 @@ retry on a new connection when the pooled one is dead.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -24,7 +26,14 @@ import asyncpg
 
 from axon.core.decision import SUMMARY_MAX_LEN, Decision
 from axon.identity import require_identity
-from axon.provenance import marked, read_partition, register_session, require_scope, stamp
+from axon.provenance import (
+    ORIGIN_UNKNOWN,
+    marked,
+    read_partition,
+    register_session,
+    require_scope,
+    stamp,
+)
 from axon.store.pg_decision_repository import _DECISION_ID_LOCK, _next_id
 from axon.store.pool import create_pool, run_on
 
@@ -61,7 +70,8 @@ class Memory:
 
 
 class MemoryError(Exception):  # noqa: A001 - the module's own error, never builtins
-    """A refusal with a closed code: `empty_text`, `not_found`, `secret_detected`."""
+    """A refusal with a closed code: `empty_text`, `not_found`, `secret_detected`,
+    `text_too_long`, `invalid_memory_limit`."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -76,6 +86,36 @@ def _refuse_secret(text: str) -> None:
 
     if secret_filter.has_secret(text):
         raise MemoryError("secret_detected")
+
+
+#: The size limit of one memory, in Python characters (chain 20261228-axon-analise, AD-003).
+MEMORY_MAX_CHARS_ENV = "AXON_MEMORY_MAX_CHARS"
+MEMORY_MAX_CHARS_DEFAULT = 2000
+MEMORY_MAX_CHARS_MIN = SUMMARY_MAX_LEN
+_DIGITS = re.compile(r"[0-9]+")
+
+
+def memory_max_chars() -> int:
+    """The limit, read now: absent or empty = 2000; ASCII digits from 250 to 2000 = the
+    value; anything else is `invalid_memory_limit` (crit 11)."""
+    raw = os.environ.get(MEMORY_MAX_CHARS_ENV, "").strip()
+    if not raw:
+        return MEMORY_MAX_CHARS_DEFAULT
+    if not _DIGITS.fullmatch(raw):
+        raise MemoryError("invalid_memory_limit")
+    value = int(raw)
+    if not MEMORY_MAX_CHARS_MIN <= value <= MEMORY_MAX_CHARS_DEFAULT:
+        raise MemoryError("invalid_memory_limit")
+    return value
+
+
+def _check_write(text: str) -> None:
+    """The checks of a write, in order, before any connection: empty, secret, limit."""
+    if not text.strip():
+        raise MemoryError("empty_text")
+    _refuse_secret(text)
+    if len(text) > memory_max_chars():
+        raise MemoryError("text_too_long")
 
 
 async def _init_conn(con: asyncpg.Connection) -> None:
@@ -141,17 +181,15 @@ class MemoryRepository:
         """(stored, id): False with the id of the memory that holds the same folded text."""
         scope = require_scope(project=project)
         require_identity(record=False)
-        if not text.strip():
-            raise MemoryError("empty_text")
-        _refuse_secret(text)
-        body = text[:SUMMARY_MAX_LEN]
+        _check_write(text)
         pool = await self._ensure_pool()
-        return await run_on(pool, lambda con: self._remember_on(con, scope, project, body))
+        return await run_on(pool, lambda con: self._remember_on(con, scope, project, text))
 
     async def _remember_on(
         self, con: asyncpg.Connection, scope: Any, project: str, body: str
     ) -> tuple[bool, str]:
-        """One transaction: the same folded text found, or one decision inserted."""
+        """One transaction: the same folded whole text found, or one decision inserted with
+        `body` the whole text and `summary` its first SUMMARY_MAX_LEN characters."""
         require_identity(record=False)
         key = fold(body).strip()
         async with con.transaction():
@@ -164,7 +202,7 @@ class MemoryRepository:
             now = datetime.now(UTC)
             decision = Decision(
                 id=await _next_id(con), timestamp=now, agent="manual", repo=project,
-                summary=body, status="active")
+                summary=body[:SUMMARY_MAX_LEN], status="active")
             await con.execute(
                 "INSERT INTO decisions"
                 " (id, frontmatter, body, vault_path, created_at,"
@@ -208,9 +246,7 @@ class MemoryRepository:
         require_identity(record=False)
         if scope.agent != IMPORT_ORIGIN:
             raise MemoryError("wrong_origin")
-        if not text.strip():
-            raise MemoryError("empty_text")
-        _refuse_secret(text)
+        _check_write(text)
         source = f"{SOURCE_PREFIX}{source_id}"
         pool = await self._ensure_pool()
         return await run_on(pool, lambda con: self._import_on(
@@ -306,15 +342,26 @@ def r11_counts(project: str, partition: str, memories: list[Memory]) -> dict[str
     }
 
 
+_MARK = f"{ORIGIN_UNKNOWN} "
+
+
+def _head(m: Memory) -> str:
+    """The origin mark, when the memory has one, plus the first SUMMARY_MAX_LEN characters
+    of its text: what a memory up to 250 characters always was."""
+    if not m.origin_agent and m.text.startswith(_MARK):
+        return _MARK + m.text[len(_MARK):len(_MARK) + SUMMARY_MAX_LEN]
+    return m.text[:SUMMARY_MAX_LEN]
+
+
 def rank(memories: list[Memory], query: str, limit: int) -> list[Memory]:
-    """The memories that share a word of 3+ characters with `query`: more distinct query
-    words first, then newer, then id. Pure."""
+    """The memories that share a word of 3+ characters with `query` anywhere in the text:
+    more distinct query words in the head (`_head`) first, then newer, then id. A memory
+    whose shared words are only past the head stays in the list, after the others. Pure."""
     wanted = words(query)
     scored = []
     for m in memories:
-        shared = len(wanted & words(m.text))
-        if shared:
-            scored.append((shared, m))
+        if wanted & words(m.text):
+            scored.append((len(wanted & words(_head(m))), m))
     scored.sort(key=lambda pair: (-pair[0], -pair[1].created_at.timestamp(), pair[1].id))
     return [m for _, m in scored[:limit]]
 

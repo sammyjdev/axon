@@ -260,19 +260,16 @@ def no_database(monkeypatch):
 
 def test_the_import_check_prints_the_code_in_place_of_a_text_with_a_secret(
         tmp_path, no_database):
-    from typer.testing import CliRunner
-
-    from axon.__main__ import app
     from axon.openbot.rules import sha8
+    from tests.fase4._roles import invoke
 
     secret = f"senha: {SENTINEL}"
     items = [{"id": "m-1", "text": secret, "created_at": None},
              {"id": "m-2", "text": "Prefere respostas curtas", "created_at": None}]
     file = Path(tmp_path / "m.jsonl")
     file.write_text("".join(json.dumps(i) + "\n" for i in items), encoding="utf-8")
-    result = CliRunner().invoke(
-        app, ["import", "openbot-memories", "--agent", "nora", "--check", str(file)],
-        env={"AXON_AGENT": "import-openbot"})
+    result = invoke(["import", "openbot-memories", "--agent", "nora", "--check", str(file)],
+                    {"AXON_AGENT": "import-openbot"})
     assert result.exit_code == 0, result.output
     assert f"m-1 {sha8(secret)}: secret_detected" in result.stdout
     assert f"m-2 {sha8(items[1]['text'])}: Prefere respostas curtas" in result.stdout

@@ -177,10 +177,17 @@ behavior before relying on editor integrations.
 `--tools memory` lists exactly four tools. An agent's memories are `active` decisions of the
 project `openbot-<AXON_AGENT>` in the process partition:
 
-- `axon_remember(text)` → `remembered <id>`, or `already remembered <id>` for the same text
-  after folding; `empty_text` for a blank one;
+- `axon_remember(text)` → `remembered <id>`, or `already remembered <id>` for the same whole
+  text after folding; `empty_text` for a blank one. The text is stored whole, never cut: up
+  to `AXON_MEMORY_MAX_CHARS` characters (Python `len`; absent or empty = 2000, an integer
+  from 250 to 2000 = that value, read on each write; any other value refuses every write
+  with `invalid_memory_limit` while `axon_recall` keeps working). A longer text is
+  `text_too_long` and a text with a secret of a known shape is `secret_detected`: nothing is
+  stored, and only the code comes back (write the fact without the value, or split it);
 - `axon_recall(query, limit=5)` (1 to 20) → `- <id> (<date>): <text>` for memories sharing a
-  word of 3+ characters, more shared words first, then newer, then id; `no memories matching`;
+  word of 3+ characters anywhere in the text, more shared words in the origin mark plus the
+  first 250 characters first, then newer, then id; a memory that matches only past
+  character 250 comes after the others; `no memories matching`;
 - `axon_forget(id)` → `forgotten <id>`, or `not_found` (also for an id of another project or
   partition); `axon forget --project <p> --id <id>` does the same from a shell;
 - `axon_health()`.
