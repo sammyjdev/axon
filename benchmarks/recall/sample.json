@@ -1,0 +1,30 @@
+{
+ "invented": true,
+ "note": "Invented for this repo, so the tests can run without the frozen data. Not a measure.",
+ "memories": [
+  {"text": "deploy only from the main branch after the review"},
+  {"text": "deploy on friday night needs a second person on call"},
+  {"text": "the night shift reads the alert board every hour"},
+  {"text": "cache the price list for ten minutes, never longer"},
+  {"text": "the price list cache was dropped for a direct read"},
+  {"text": "o relatório semanal sai na segunda de manhã"},
+  {"text": "relatório de vendas usa a data do pedido, não a da entrega"},
+  {"text": "backup of the notes folder runs at two in the morning"},
+  {"text": "the test suite must stay green before any merge"},
+  {"text": "tokens never go into a log line or a chat message"},
+  {"text": "a fila de pedidos é lida em lotes de cinquenta"},
+  {"text": "the review happens once, then one fix pass"},
+  {"text": "write the plan before the code, one slice at a time"},
+  {"text": "logs older than thirty days are deleted"},
+  {"text": "o painel mostra só os números do dia"},
+  {"text": "use the read replica for the monthly report"}
+ ],
+ "questions": [
+  {"query": "deploy friday night", "target": 2},
+  {"query": "price list cache", "target": 5},
+  {"query": "relatório semanal", "target": 6, "lang": "pt-BR"},
+  {"query": "when does the backup run", "target": 8},
+  {"query": "loyalty points for shoppers"},
+  {"query": "fila de pedidos em lotes", "target": 11, "lang": "pt-BR"}
+ ]
+}

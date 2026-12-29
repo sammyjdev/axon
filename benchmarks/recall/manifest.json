@@ -1,0 +1,75 @@
+{
+ "ruler": "axon recall ruler",
+ "files": [
+  {
+   "name": "v1/corpus",
+   "path": "v1/corpus.jsonl",
+   "bytes": 52644,
+   "sha256": "cbf96b6d160a655623b2e0442bf479bd5b3d925c896b36382dfdfac942faa7dc",
+   "origin": "AXON invented recall set v1 (written for AXON, never published)",
+   "revision": "frozen 2026-12-05",
+   "license": "invented data, kept outside this repo",
+   "set": "sintetico"
+  },
+  {
+   "name": "v1/dev",
+   "path": "v1/dev.jsonl",
+   "bytes": 5354,
+   "sha256": "226a0529af6f7ae82709949cf6403a52b3a7ae758ae983bb31c596e84c40df71",
+   "origin": "AXON invented recall set v1 (written for AXON, never published)",
+   "revision": "frozen 2026-12-05",
+   "license": "invented data, kept outside this repo",
+   "set": "sintetico"
+  },
+  {
+   "name": "v1/final",
+   "path": "v1/final.jsonl",
+   "bytes": 10590,
+   "sha256": "645d2dae639b5a7a1041017ff9780066ed9afed35a375631b4a77faa1859c9ce",
+   "origin": "AXON invented recall set v1 (written for AXON, never published)",
+   "revision": "frozen 2026-12-05",
+   "license": "invented data, kept outside this repo",
+   "set": "sintetico"
+  },
+  {
+   "name": "v2/distractors",
+   "path": "v2/distractors.jsonl",
+   "bytes": 46751024,
+   "sha256": "14d6d6deee91c94e55f68aa3c4cc1b6bb84ad29e91385462ddaea69727d991b1",
+   "origin": "AXON invented recall set v2 (written for AXON, never published)",
+   "revision": "frozen 2026-12-06",
+   "license": "invented data, kept outside this repo",
+   "set": "sintetico"
+  },
+  {
+   "name": "v2/questions-dev",
+   "path": "v2/questions-dev.jsonl",
+   "bytes": 4621,
+   "sha256": "ac451a49505e93c02144fe9049fca537b07d8e58586e5b105955958631607f2c",
+   "origin": "AXON invented recall set v2 (written for AXON, never published)",
+   "revision": "frozen 2026-12-06",
+   "license": "invented data, kept outside this repo",
+   "set": "sintetico"
+  },
+  {
+   "name": "v2/questions-final",
+   "path": "v2/questions-final.jsonl",
+   "bytes": 22629,
+   "sha256": "02ccb22fd40ec54d0c436810573d83e8d1bf2d167c82842311485432d46710a8",
+   "origin": "AXON invented recall set v2 (written for AXON, never published)",
+   "revision": "frozen 2026-12-06",
+   "license": "invented data, kept outside this repo",
+   "set": "sintetico"
+  },
+  {
+   "name": "longmemeval-s",
+   "path": "longmemeval_s_cleaned.json",
+   "bytes": 277383467,
+   "sha256": "d6f21ea9d60a0d56f34a05b609c79c88a451d2ae03597821ea3d5a9678c3a442",
+   "origin": "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned (file longmemeval_s_cleaned.json)",
+   "revision": "98d7416c24c778c2fee6e6f3006e7a073259d48f",
+   "license": "MIT",
+   "set": "lme"
+  }
+ ]
+}
