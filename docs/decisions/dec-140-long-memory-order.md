@@ -47,6 +47,9 @@ match with the same count.
 - Changing `axon.activity.sanitize` instead of a new filter: it masks activity records and
   may overreach; a memory filter must rarely refuse plain text.
 
+S3 ships the window rule in `axon.store.memory.rank`; the ruler keeps both orders frozen
+as the candidates `cabeca` and `cabeca-janela` (`benchmarks/recall/candidates.py`).
+
 ## Measured gate
 
 If the window rule fails its final proof on the unseen long set, it is removed and the head

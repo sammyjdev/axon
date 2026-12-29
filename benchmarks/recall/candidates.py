@@ -146,6 +146,48 @@ class Order:
         return replace(self, word_fn=words)
 
 
-CANDIDATES = {"base": base, "produto": produto, "texto-inteiro": texto_inteiro}
+# --- chain 20261228-axon-analise: memories stored whole up to 2000 characters ----------------
+
+
+def _head(m: Memory) -> str:
+    """The mark, when there is one, plus the first 250 characters of the text."""
+    body = m.text.removeprefix(_PREFIX) if not m.origin_agent else m.text
+    return m.text[: len(m.text) - len(body)] + body[:SUMMARY_MAX_LEN]
+
+
+def cabeca(memories: list[Memory], query: str, limit: int) -> list[Memory]:
+    """Crit 16, frozen: the shared words in the head; a memory with a shared word only past
+    character 250 stays in the list, after the others. Ties: newer, then id."""
+    wanted = words(query)
+    scored = [(len(wanted & words(_head(m))), m) for m in memories if wanted & words(m.text)]
+    scored.sort(key=lambda pair: (-pair[0], -pair[1].created_at.timestamp(), pair[1].id))
+    return [m for _, m in scored[:limit]]
+
+
+def cabeca_janela(memories: list[Memory], query: str, limit: int) -> list[Memory]:
+    """Crit 19, frozen: `max(C, J - 1)`, C the head words and J the most query words in one
+    250-character stretch of the folded text without the mark."""
+    from axon.store.memory import window_words
+
+    wanted = words(query)
+    scored = []
+    for m in memories:
+        if not wanted & words(m.text):
+            continue
+        head = len(wanted & words(_head(m)))
+        body = m.text.removeprefix(_PREFIX) if not m.origin_agent else m.text
+        score = head if len(body) <= SUMMARY_MAX_LEN else max(
+            head, window_words(wanted, body) - 1)
+        scored.append((score, m))
+    scored.sort(key=lambda pair: (-pair[0], -pair[1].created_at.timestamp(), pair[1].id))
+    return [m for _, m in scored[:limit]]
+
+
+CANDIDATES = {"base": base, "produto": produto, "texto-inteiro": texto_inteiro,
+              "cabeca": cabeca, "cabeca-janela": cabeca_janela}
 #: The candidates that read memories with the whole text; the others read the stored one.
 FULL_TEXT = {"texto-inteiro"}
+#: The candidates of memories stored whole (crit 20): they read the whole text too, and the
+#: ruler adds the counts of the LongMemEval-S questions with a short evidence for them only.
+LONG_TEXT = {"cabeca", "cabeca-janela"}
+WHOLE = FULL_TEXT | LONG_TEXT

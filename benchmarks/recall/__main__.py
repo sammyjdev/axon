@@ -33,7 +33,9 @@ def main(argv: list[str] | None = None) -> int:
         print("unknown candidate: " + ", ".join(unknown), file=sys.stderr)
         return 2
     which = "sintetico" if a.tune else ("todos" if a.ladder else a.which)
-    problems = data.verify(a.data, a.lme, which)
+    problems = data.verify(a.data, a.lme, "sintetico" if which == data.V3 else which)
+    if which == data.V3:
+        problems += data.verify_v3(a.data)
     if problems:
         for line in problems:
             print(line, file=sys.stderr)

@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -353,15 +354,50 @@ def _head(m: Memory) -> str:
     return m.text[:SUMMARY_MAX_LEN]
 
 
+def _body(m: Memory) -> str:
+    """The text of `m` without the origin mark."""
+    if not m.origin_agent and m.text.startswith(_MARK):
+        return m.text[len(_MARK):]
+    return m.text
+
+
+def window_words(wanted: set[str], text: str, size: int = SUMMARY_MAX_LEN) -> int:
+    """The most distinct words of `wanted` inside one stretch of `size` characters of the
+    folded `text`, from the start of its first word to the end of its last. Pure."""
+    hits = [(w.start(), w.end(), w.group()) for w in _WORD.finditer(fold(text))
+            if w.group() in wanted]
+    best, first, seen = 0, 0, Counter[str]()
+    for _, end, word in hits:
+        seen[word] += 1
+        while end - hits[first][0] > size:
+            gone = hits[first][2]
+            seen[gone] -= 1
+            if not seen[gone]:
+                del seen[gone]
+            first += 1
+        best = max(best, len(seen))
+    return best
+
+
+def score_of(m: Memory, wanted: set[str]) -> int:
+    """`max(C, J - 1)` (dec-140): C = the words of `wanted` in the head (`_head`); J = the
+    most of them in one 250-character stretch of the folded text without the mark. A text
+    of up to 250 characters has J = C, so it keeps the order it always had."""
+    head = len(wanted & words(_head(m)))
+    body = _body(m)
+    if len(body) <= SUMMARY_MAX_LEN:
+        return head
+    return max(head, window_words(wanted, body) - 1)
+
+
 def rank(memories: list[Memory], query: str, limit: int) -> list[Memory]:
-    """The memories that share a word of 3+ characters with `query` anywhere in the text:
-    more distinct query words in the head (`_head`) first, then newer, then id. A memory
-    whose shared words are only past the head stays in the list, after the others. Pure."""
+    """The memories that share a word of 3+ characters with `query` anywhere in the text,
+    by `score_of` (dec-140), then newer, then id. Pure."""
     wanted = words(query)
     scored = []
     for m in memories:
         if wanted & words(m.text):
-            scored.append((len(wanted & words(_head(m))), m))
+            scored.append((score_of(m, wanted), m))
     scored.sort(key=lambda pair: (-pair[0], -pair[1].created_at.timestamp(), pair[1].id))
     return [m for _, m in scored[:limit]]
 

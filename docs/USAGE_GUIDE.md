@@ -185,9 +185,12 @@ project `openbot-<AXON_AGENT>` in the process partition:
   `text_too_long` and a text with a secret of a known shape is `secret_detected`: nothing is
   stored, and only the code comes back (write the fact without the value, or split it);
 - `axon_recall(query, limit=5)` (1 to 20) → `- <id> (<date>): <text>` for memories sharing a
-  word of 3+ characters anywhere in the text, more shared words in the origin mark plus the
-  first 250 characters first, then newer, then id; a memory that matches only past
-  character 250 comes after the others; `no memories matching`;
+  word of 3+ characters anywhere in the text, each shown whole on one line. The score is
+  `max(C, J - 1)`: C the distinct shared words in the origin mark plus the first 250
+  characters, J the most distinct shared words inside one 250-character stretch of the
+  text (a text of up to 250 characters has J = C). Higher score first, then newer, then id;
+  a memory that matches only in scattered words past character 250 comes after the others;
+  `no memories matching`;
 - `axon_forget(id)` → `forgotten <id>`, or `not_found` (also for an id of another project or
   partition); `axon forget --project <p> --id <id>` does the same from a shell;
 - `axon_health()`.
