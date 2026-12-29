@@ -93,6 +93,9 @@ def _refuse_secret(text: str) -> None:
 MEMORY_MAX_CHARS_ENV = "AXON_MEMORY_MAX_CHARS"
 MEMORY_MAX_CHARS_DEFAULT = 2000
 MEMORY_MAX_CHARS_MIN = SUMMARY_MAX_LEN
+#: Above this the secret filter never runs: `text_too_long` at once (review 6540693060 F1).
+#: 4x the default, so a secret past the limit (crit 2: char 2,100 of 2,500) is still named.
+SCAN_MAX_CHARS = 4 * MEMORY_MAX_CHARS_DEFAULT
 _DIGITS = re.compile(r"[0-9]+")
 
 
@@ -111,9 +114,13 @@ def memory_max_chars() -> int:
 
 
 def _check_write(text: str) -> None:
-    """The checks of a write, in order, before any connection: empty, secret, limit."""
+    """The checks of a write, in order, before any connection: empty, scan cap, secret,
+    limit. Above `SCAN_MAX_CHARS` the text is `text_too_long` before the filter reads it
+    (review 6540693060 F1), so the filter's time has a fixed ceiling."""
     if not text.strip():
         raise MemoryError("empty_text")
+    if len(text) > SCAN_MAX_CHARS:
+        raise MemoryError("text_too_long")
     _refuse_secret(text)
     if len(text) > memory_max_chars():
         raise MemoryError("text_too_long")
