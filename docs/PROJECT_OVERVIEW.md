@@ -64,7 +64,7 @@ person at a terminal gives the rows written before migration 0013 a partition; t
 read-only and every read marks them `[origin unknown]`, see docs/storage.md),
 `axon db {migrate,status,way-back,dump,verify-restore}` (Fase 4: `migrate` applies the pending migrations as
 `AXON_OWNER_ROLE` and the grants of `AXON_APP_ROLE`; `status` lists applied, pending and
-missing grants, exit 3 when any; `way-back 0014|0013 [--read-only|--full] --database <d>`
+missing grants, exit 3 when any; `way-back 0015|0014|0013 [--read-only|--full] --database <d>`
 runs a documented way back in one transaction; see docs/storage.md, "Roles of the store"),
 `forget` (`axon forget --project <p> --id <dec-id>`, Fase 4: deletes one memory of the
 process's partition; `not_found` otherwise),

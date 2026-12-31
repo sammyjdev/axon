@@ -234,7 +234,7 @@ def test_old_rows_keep_their_hash_and_no_migration_is_pending(dsn, tmp_path, mon
 
     applied, pending = asyncio.run(status())
     assert pending == []
-    assert len(applied) == len(list(PG_MIGRATIONS_DIR.glob("*.sql"))) == 14
+    assert len(applied) == len(list(PG_MIGRATIONS_DIR.glob("*.sql"))) == 15  # 0015 of #263
 
 
 # --- crit 15: the way back -------------------------------------------------------------
