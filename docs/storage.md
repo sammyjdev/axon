@@ -398,5 +398,20 @@ An agent's memories are decisions of `openbot-<agent>`:
   `deploy/vps/triagem-termos.txt` ships generic words only.
 - `axon export openbot-memories --agent <a> --origin <o> --since <ts> --out <file>` is the
   way back: a new 0600 JSONL file, `exported <n>` and an id and sha8 per item on stdout.
+- Every write of a memory (`axon_remember` and the import) runs, before any connection:
+  `empty_text`, then `secret_detected`, then `text_too_long` above `AXON_MEMORY_MAX_CHARS`
+  (default 2000; 250 to 2000; anything else is `invalid_memory_limit`). `body` holds the
+  whole text and the `summary` of the frontmatter its first 250 characters. The import
+  prints `refused <id> <sha8> <code>` and goes on with the next item; memories already
+  stored are never changed. No migration: `body` was always text of any length.
+- `axon.store.secret_filter` refuses a text holding a labeled value of 8+ characters with a
+  letter and a digit (`password: ...`, `token=...`, `senha: ...`), a URL with a password, a Bearer value, a JWT, a private key
+  block or a key of a known prefix (OpenAI, Stripe, GitHub, GitLab, npm, Hugging Face,
+  Groq, Slack, AWS, Google, SendGrid, Linear, Notion). It does not catch a password with no
+  label and no known shape, one shorter than 8 characters, one made only of letters, or one
+  whose label is cut from the `:` or `=` by other words (`senha do banco: ...`, `password
+  for prod = ...`); a text above 8,000 characters (4x the default limit) is refused as
+  `text_too_long` before the filter reads it. Catching anything random would refuse commits, ids and hashes. It lowers the risk; it
+  does not guarantee that no secret is stored.
 - `axon pilot r11 --project <p>` prints the decisions and the dated-status ones (a date or a
   status word, `axon.openbot.rules.is_dated_status`) in total, per origin and per day.

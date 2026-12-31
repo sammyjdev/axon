@@ -87,10 +87,13 @@ def import_openbot_memories(
 ) -> None:
     """Import an agent's OpenBot memories as decisions of `openbot-<agent>`, origin
     `import-openbot` (run with AXON_AGENT=import-openbot). A memory already imported is
-    skipped. With --check nothing is written: each item's id, sha8 and text is printed,
-    and `MATCH <id> <term>` for each term it holds."""
+    skipped, and one with a secret of a known shape is refused (`secret_detected`). With
+    --check nothing is written: each item's id, sha8 and text is printed, or the code
+    `secret_detected` in place of the text, and `MATCH <id> <term>` for each term it
+    holds."""
     from axon.openbot.rules import load_terms, matching_terms, sha8
     from axon.store.memory import IMPORT_ORIGIN, project_of
+    from axon.store.secret_filter import has_secret
 
     if os.environ.get("AXON_AGENT", "").strip() != IMPORT_ORIGIN:
         typer.echo(f"wrong_origin: run with AXON_AGENT={IMPORT_ORIGIN}", err=True)
@@ -110,6 +113,9 @@ def import_openbot_memories(
                 typer.echo(f"refused line {number}")
                 continue
             mark = " (excluded)" if item["id"] in excluded else ""
+            if has_secret(item["text"]):  # the code in place of the text, no MATCH line
+                typer.echo(f"{item['id']} {sha8(item['text'])}{mark}: secret_detected")
+                continue
             typer.echo(f"{item['id']} {sha8(item['text'])}{mark}: {item['text']}")
             for term in matching_terms(item["text"], words):
                 typer.echo(f"MATCH {item['id']} {term}")

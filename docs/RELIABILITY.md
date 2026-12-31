@@ -50,8 +50,11 @@ in [DEPLOY-VPS.md](DEPLOY-VPS.md).
   process of that user can read the token or reach the socket. The per-agent credential of
   slice 4 is therefore not met here; this is a written exception for this one-agent pilot,
   not a property of the product.
-- **D6, no model on the capture path:** `axon_remember` stores the text as received (up to
-  the summary limit), and the import stores the text read literally from the transcripts.
+- **D6, no model on the capture path:** `axon_remember` stores the text as received, whole,
+  up to `AXON_MEMORY_MAX_CHARS` (default 2000), and the import stores the text read
+  literally from the transcripts under the same limit. A longer text is refused whole with
+  `text_too_long`, never cut; a text with a secret of a known shape is refused whole with
+  `secret_detected` (`axon.store.secret_filter`, a fixed rule).
   No model inside AXON reads, rewrites or classifies an item on the way in; the R11 count
   and the triage scan are fixed rules.
 - **When a forgotten item is gone:** `axon_forget` and `axon forget` delete the row at once,

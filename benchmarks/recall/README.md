@@ -28,7 +28,7 @@ Without network and with an empty environment:
 
 ```sh
 unshare -rn env -i PATH=/usr/bin:/bin PYTHONHASHSEED=0 PYTHONPATH=src:. python \
-  -m benchmarks.recall --data <data> --lme <file> --out out.json [--set sintetico|lme|todos]
+  -m benchmarks.recall --data <data> --lme <file> --out out.json [--set sintetico|lme|todos|v3-longo]
 ```
 
 The JSON holds the commit, whether the tree is clean, the sha256 of `memory.py` and of the
@@ -40,6 +40,16 @@ with `PYTHONHASHSEED` 0 and 1, give the same value.
 
 - `base`: the order of master 718d087 (more shared words, then newer, then id), frozen.
 - `produto`: `rank` of the tree being measured.
+- `texto-inteiro`: the base order on the whole text, returning the cut one (S1 of 20261224).
+- `cabeca` and `cabeca-janela` (chain 20261228-axon-analise): the head order and the
+  window rule `max(C, J - 1)` of dec-140, frozen, on whole texts. For them only, the
+  LongMemEval-S block adds `any_turn_short_evidence`: hits among the questions with some
+  evidence turn of up to 250 characters.
+
+`--set v3-longo` reads `<data>/v3-longo/` (memories, questions and its own manifest with
+sha256, made outside the repo after the rule was committed), mixes its long memories with
+the `1k` level in a fixed order and counts hits in the top 5 per place of the answer:
+`hit5_head`, `hit5_middle`, `hit5_tail`. Every candidate reads whole texts there.
 
 ## Ladder (S2)
 

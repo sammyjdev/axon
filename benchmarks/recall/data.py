@@ -33,7 +33,10 @@ PAIR_QIDS = ("dev-01", "dev-02", "dev-03", "dev-05", "dev-06", "dev-07",
              "fin-01", "fin-02", "fin-03", "fin-08", "fin-09", "fin-10")
 PREFIX = ORIGIN_UNKNOWN + " "
 T0 = datetime(2026, 12, 24, tzinfo=UTC)
-SETS = ("sintetico", "lme", "todos")
+SETS = ("sintetico", "lme", "todos", "v3-longo")
+V3 = "v3-longo"
+V3_FILES = ("memories.jsonl", "questions.jsonl")
+WHERE = ("head", "middle", "tail")
 
 
 def sha256_bytes(body: bytes) -> str:
@@ -79,6 +82,24 @@ def verify(data_dir: Path, lme_file: Path, which: str,
             problems.append(f"missing: {e['name']}")
         elif p.stat().st_size != int(e["bytes"]) or sha256_file(p) != e["sha256"]:
             problems.append(f"sha256 differs: {e['name']}")
+    return problems
+
+
+def verify_v3(data_dir: Path) -> list[str]:
+    """The long set of chain 20261228-axon-analise is frozen by its own manifest, written
+    after the rule it judges was committed: one line per file missing or changed."""
+    folder = Path(data_dir) / V3
+    manifest = folder / "manifest.json"
+    if not manifest.is_file():
+        return [f"missing: {V3}/manifest"]
+    files = {e["path"]: e for e in json.loads(manifest.read_text(encoding="utf-8"))["files"]}
+    problems = []
+    for name in V3_FILES:
+        p, e = folder / name, files.get(name)
+        if e is None or not p.is_file():
+            problems.append(f"missing: {V3}/{name}")
+        elif p.stat().st_size != int(e["bytes"]) or sha256_file(p) != e["sha256"]:
+            problems.append(f"sha256 differs: {V3}/{name}")
     return problems
 
 
@@ -167,6 +188,27 @@ def synthetic(data_dir: Path) -> Synthetic:
     return Synthetic(corpus, distractors, pairs, questions, dev)
 
 
+@dataclass(frozen=True)
+class Long:
+    """v3-longo: 300 long memories, written among the `1k` level, and 60 questions whose
+    answer sits in the head, the middle or the tail of one of them."""
+
+    texts: list[tuple[str, str]]  # (id, whole text) in write order, the 1k level included
+    questions: list[dict[str, Any]]
+
+
+def long_set(data_dir: Path, syn: Synthetic) -> Long:
+    folder = Path(data_dir) / V3
+    longs = [(i["item_id"], i["text"]) for i in load_jsonl(folder / "memories.jsonl")]
+    by_id = dict(syn.texts("1k")) | dict(longs)
+    order = sorted(by_id)
+    random.Random(SEED_PREFIX + V3).shuffle(order)  # noqa: S311 - fixed order, no secret
+    questions = [{"qid": q["qid"], "lang": q["lang"], "query": q["query"],
+                  "answerable": True, "target": q["item_id"], "pair": False,
+                  "where": q["where"]} for q in load_jsonl(folder / "questions.jsonl")]
+    return Long([(i, by_id[i]) for i in order], questions)
+
+
 # --- LongMemEval-S ----------------------------------------------------------------------------
 
 
@@ -220,11 +262,12 @@ class LmeQuestion:
     turns: list[tuple[str, str, datetime]]  # (turn id, full text, created_at)
     evidence: list[str]
     evidence_sessions: list[str]
+    short_evidence: bool = False  # some evidence turn of up to 250 characters
 
 
 def lme_questions(path: Path) -> Iterator[LmeQuestion]:
     for q in stream_json_array(path):
-        turns, ev, evs = [], [], set()
+        turns, ev, evs, short = [], [], set(), False
         for si, sess in enumerate(q["haystack_sessions"]):
             sid = q["haystack_session_ids"][si]
             base = lme_date(q["haystack_dates"][si])
@@ -236,8 +279,9 @@ def lme_questions(path: Path) -> Iterator[LmeQuestion]:
                 if t.get("has_answer"):
                     ev.append(tid)
                     evs.add(sid)
+                    short = short or len(t["content"]) <= SUMMARY_MAX_LEN
         yield LmeQuestion(q["question_id"], q["question_id"].endswith("_abs"), q["question"],
-                          turns, ev, sorted(evs))
+                          turns, ev, sorted(evs), short)
 
 
 def lme_memories(turns: list[tuple[str, str, datetime]], cut: bool = True) -> list[Memory]:
