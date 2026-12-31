@@ -162,8 +162,10 @@ def test_the_same_folded_text_is_already_remembered(db, monkeypatch):
     assert stored is True
     assert remember("CAFE AS 9") == (False, first)
     long = "x" * 250
-    assert remember(long + " um")[0] is True
-    assert remember(long + " outro") == (False, remember(long)[1])
+    stored, long_one = remember(long + " um")  # whole text (dec-140): no cut at 250
+    assert stored is True
+    assert remember(long + " outro")[0] is True
+    assert remember(long + " UM") == (False, long_one)
     _, accents = remember("\u0301\u0300")
     assert remember("\u0302") == (False, accents)
 

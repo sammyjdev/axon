@@ -1,0 +1,168 @@
+{
+ "a2_b": 0.25,
+ "a3_band": {
+  "A1": 0.0,
+  "A2": 0.0,
+  "base": 0.0
+ },
+ "a4_t": {
+  "A1": null,
+  "A1+A3": null,
+  "A2": 0.3,
+  "A2+A3": null,
+  "base": 0.3,
+  "base+A3": null
+ },
+ "dev_counts": {
+  "A1+A3 band=0.0": {
+   "hit1": 2,
+   "hit5": 7,
+   "pairs": 3,
+   "silent": 0
+  },
+  "A1+A3 band=0.05": {
+   "hit1": 2,
+   "hit5": 7,
+   "pairs": 3,
+   "silent": 0
+  },
+  "A1+A3 band=0.1": {
+   "hit1": 2,
+   "hit5": 7,
+   "pairs": 3,
+   "silent": 0
+  },
+  "A1+A4 t=0.2": {
+   "hit1": 2,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 2
+  },
+  "A1+A4 t=0.3": {
+   "hit1": 2,
+   "hit5": 5,
+   "pairs": 3,
+   "silent": 9
+  },
+  "A1+A4 t=0.4": {
+   "hit1": 2,
+   "hit5": 4,
+   "pairs": 2,
+   "silent": 14
+  },
+  "A1+A4 t=0.5": {
+   "hit1": 1,
+   "hit5": 3,
+   "pairs": 2,
+   "silent": 20
+  },
+  "A2 b=0.25": {
+   "hit1": 0,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 0
+  },
+  "A2 b=0.5": {
+   "hit1": 0,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 0
+  },
+  "A2 b=0.75": {
+   "hit1": 0,
+   "hit5": 5,
+   "pairs": 2,
+   "silent": 0
+  },
+  "A2+A3 band=0.0": {
+   "hit1": 0,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 0
+  },
+  "A2+A3 band=0.05": {
+   "hit1": 0,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 0
+  },
+  "A2+A3 band=0.1": {
+   "hit1": 0,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 0
+  },
+  "A2+A4 t=0.2": {
+   "hit1": 0,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 2
+  },
+  "A2+A4 t=0.3": {
+   "hit1": 0,
+   "hit5": 5,
+   "pairs": 3,
+   "silent": 9
+  },
+  "A2+A4 t=0.4": {
+   "hit1": 0,
+   "hit5": 4,
+   "pairs": 2,
+   "silent": 14
+  },
+  "A2+A4 t=0.5": {
+   "hit1": 0,
+   "hit5": 3,
+   "pairs": 2,
+   "silent": 20
+  },
+  "base+A3 band=0.0": {
+   "hit1": 2,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 0
+  },
+  "base+A3 band=0.05": {
+   "hit1": 2,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 0
+  },
+  "base+A3 band=0.1": {
+   "hit1": 2,
+   "hit5": 6,
+   "pairs": 3,
+   "silent": 0
+  },
+  "base+A4 t=0.2": {
+   "hit1": 1,
+   "hit5": 5,
+   "pairs": 3,
+   "silent": 2
+  },
+  "base+A4 t=0.3": {
+   "hit1": 1,
+   "hit5": 5,
+   "pairs": 3,
+   "silent": 9
+  },
+  "base+A4 t=0.4": {
+   "hit1": 1,
+   "hit5": 4,
+   "pairs": 2,
+   "silent": 14
+  },
+  "base+A4 t=0.5": {
+   "hit1": 1,
+   "hit5": 3,
+   "pairs": 2,
+   "silent": 20
+  }
+ },
+ "dev_sizes": {
+  "n_ans": 20,
+  "n_pairs": 6,
+  "n_unans": 24
+ },
+ "questions": "v1/dev + v2/questions-dev, 10k"
+}

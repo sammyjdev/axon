@@ -169,6 +169,6 @@ def test_the_docs_name_the_way_back_of_0015(doc):
 
 
 def test_the_adr_of_ad_002_is_listed():
-    [adr] = (ROOT / "docs" / "decisions").glob("dec-140-*.md")
+    [adr] = (ROOT / "docs" / "decisions").glob("dec-141-*.md")
     assert "fold_digest" in adr.read_text("utf-8")
     assert f"decisions/{adr.name}" in (ROOT / "docs" / "ADR.md").read_text("utf-8")

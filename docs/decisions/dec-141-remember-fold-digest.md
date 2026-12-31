@@ -1,4 +1,4 @@
-# dec-140: `axon_remember` looks up the same text by `fold_digest`
+# dec-141: `axon_remember` looks up the same text by `fold_digest`
 
 - Status: Accepted
 - Date: 2026-12-25

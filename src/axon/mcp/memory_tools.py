@@ -145,8 +145,11 @@ async def axon_recall(query: str, limit: int = 5) -> str:
 @mcp.tool()
 @traced_tool(risk="write", name="axon_remember")
 async def axon_remember(text: str) -> str:
-    """Store a durable fact as one memory. Returns `remembered <id>`, or
-    `already remembered <id>` when the same text is stored."""
+    """Store a durable fact as one memory, whole, up to 2000 characters. Returns
+    `remembered <id>`, or `already remembered <id>` when the same text is stored.
+    `secret_detected`: the text holds a password, token or key; nothing was stored; write the
+    fact again without the value. `text_too_long`: the text is longer than the limit
+    (2000 unless set lower); nothing was stored; split it into shorter memories."""
     try:
         stored, memory_id = await _store().remember(_project(), text)
     except Exception as exc:  # noqa: BLE001

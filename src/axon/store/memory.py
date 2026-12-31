@@ -1,8 +1,10 @@
 """Agent memory as decisions (Fase 4, door 5): one memory is one `active` decision of the
 project `openbot-<agent>`, in the partition of the process.
 
-- `remember`: store a text as received (up to SUMMARY_MAX_LEN), with no model in the path
-  (D6); the same text after `fold` in the same project and partition is stored once.
+- `remember`: store a text whole, as received, with no model in the path (D6); the same
+  whole text after `fold` in the same project and partition is stored once. A text with a
+  secret of a known shape is refused whole (`secret_detected`); a text longer than
+  `AXON_MEMORY_MAX_CHARS` (default 2000) is refused whole (`text_too_long`), never cut.
 - `recall`: the decisions of the project that share a word of 3+ characters with the query.
 - `forget`: delete one decision of the project and partition; anything else is `not_found`.
 
@@ -14,7 +16,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -24,7 +28,14 @@ import asyncpg
 
 from axon.core.decision import SUMMARY_MAX_LEN, Decision
 from axon.identity import require_identity
-from axon.provenance import marked, read_partition, register_session, require_scope, stamp
+from axon.provenance import (
+    ORIGIN_UNKNOWN,
+    marked,
+    read_partition,
+    register_session,
+    require_scope,
+    stamp,
+)
 from axon.store.pg_decision_repository import _DECISION_ID_LOCK, _next_id
 from axon.store.pool import create_pool, run_on
 
@@ -47,7 +58,7 @@ def fold(text: str) -> str:
 
 
 def fold_digest(text: str | None) -> str:
-    """The `fold_digest` of a body (dec-140): sha256, in hex, of `fold(text).strip()`; no
+    """The `fold_digest` of a body (dec-141): sha256, in hex, of `fold(text).strip()`; no
     body counts as the empty text. The one definition every writer and the lookup use."""
     key = fold(text or "").strip()
     return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
@@ -68,11 +79,59 @@ class Memory:
 
 
 class MemoryError(Exception):  # noqa: A001 - the module's own error, never builtins
-    """A refusal with a closed code: `empty_text`, `not_found`."""
+    """A refusal with a closed code: `empty_text`, `not_found`, `secret_detected`,
+    `text_too_long`, `invalid_memory_limit`."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+def _refuse_secret(text: str) -> None:
+    """`secret_detected` when the whole text holds a secret of a known shape: before the
+    limit, the same-text lookup and any connection (chain 20261228-axon-analise, crit 2, 3).
+    Only the code leaves; never the text or a piece of it."""
+    from axon.store import secret_filter
+
+    if secret_filter.has_secret(text):
+        raise MemoryError("secret_detected")
+
+
+#: The size limit of one memory, in Python characters (chain 20261228-axon-analise, AD-003).
+MEMORY_MAX_CHARS_ENV = "AXON_MEMORY_MAX_CHARS"
+MEMORY_MAX_CHARS_DEFAULT = 2000
+MEMORY_MAX_CHARS_MIN = SUMMARY_MAX_LEN
+#: Above this the secret filter never runs: `text_too_long` at once (review 6540693060 F1).
+#: 4x the default, so a secret past the limit (crit 2: char 2,100 of 2,500) is still named.
+SCAN_MAX_CHARS = 4 * MEMORY_MAX_CHARS_DEFAULT
+_DIGITS = re.compile(r"[0-9]+")
+
+
+def memory_max_chars() -> int:
+    """The limit, read now: absent or empty = 2000; ASCII digits from 250 to 2000 = the
+    value; anything else is `invalid_memory_limit` (crit 11)."""
+    raw = os.environ.get(MEMORY_MAX_CHARS_ENV, "").strip()
+    if not raw:
+        return MEMORY_MAX_CHARS_DEFAULT
+    if not _DIGITS.fullmatch(raw):
+        raise MemoryError("invalid_memory_limit")
+    value = int(raw)
+    if not MEMORY_MAX_CHARS_MIN <= value <= MEMORY_MAX_CHARS_DEFAULT:
+        raise MemoryError("invalid_memory_limit")
+    return value
+
+
+def _check_write(text: str) -> None:
+    """The checks of a write, in order, before any connection: empty, scan cap, secret,
+    limit. Above `SCAN_MAX_CHARS` the text is `text_too_long` before the filter reads it
+    (review 6540693060 F1), so the filter's time has a fixed ceiling."""
+    if not text.strip():
+        raise MemoryError("empty_text")
+    if len(text) > SCAN_MAX_CHARS:
+        raise MemoryError("text_too_long")
+    _refuse_secret(text)
+    if len(text) > memory_max_chars():
+        raise MemoryError("text_too_long")
 
 
 async def _init_conn(con: asyncpg.Connection) -> None:
@@ -98,7 +157,7 @@ _SELECT = (
 )
 
 
-#: The rows `remember` compares (dec-140): the same digest, or none yet, in id order. The
+#: The rows `remember` compares (dec-141): the same digest, or none yet, in id order. The
 #: equality of the folded text is still decided in Python.
 _LOOKUP = (
     "SELECT id, body FROM decisions"
@@ -160,16 +219,15 @@ class MemoryRepository:
         """(stored, id): False with the id of the memory that holds the same folded text."""
         scope = require_scope(project=project)
         require_identity(record=False)
-        if not text.strip():
-            raise MemoryError("empty_text")
-        body = text[:SUMMARY_MAX_LEN]
+        _check_write(text)
         pool = await self._ensure_pool()
-        return await run_on(pool, lambda con: self._remember_on(con, scope, project, body))
+        return await run_on(pool, lambda con: self._remember_on(con, scope, project, text))
 
     async def _remember_on(
         self, con: asyncpg.Connection, scope: Any, project: str, body: str
     ) -> tuple[bool, str]:
-        """One transaction: the same folded text found, or one decision inserted."""
+        """One transaction: the same folded whole text found, or one decision inserted with
+        `body` the whole text and `summary` its first SUMMARY_MAX_LEN characters."""
         require_identity(record=False)
         key = fold(body).strip()
         digest = fold_digest(body)
@@ -192,7 +250,7 @@ class MemoryRepository:
             now = datetime.now(UTC)
             decision = Decision(
                 id=await _next_id(con), timestamp=now, agent="manual", repo=project,
-                summary=body, status="active")
+                summary=body[:SUMMARY_MAX_LEN], status="active")
             await con.execute(
                 "INSERT INTO decisions"
                 " (id, frontmatter, body, vault_path, created_at,"
@@ -236,8 +294,7 @@ class MemoryRepository:
         require_identity(record=False)
         if scope.agent != IMPORT_ORIGIN:
             raise MemoryError("wrong_origin")
-        if not text.strip():
-            raise MemoryError("empty_text")
+        _check_write(text)
         source = f"{SOURCE_PREFIX}{source_id}"
         pool = await self._ensure_pool()
         return await run_on(pool, lambda con: self._import_on(
@@ -333,15 +390,61 @@ def r11_counts(project: str, partition: str, memories: list[Memory]) -> dict[str
     }
 
 
+_MARK = f"{ORIGIN_UNKNOWN} "
+
+
+def _head(m: Memory) -> str:
+    """The origin mark, when the memory has one, plus the first SUMMARY_MAX_LEN characters
+    of its text: what a memory up to 250 characters always was."""
+    if not m.origin_agent and m.text.startswith(_MARK):
+        return _MARK + m.text[len(_MARK):len(_MARK) + SUMMARY_MAX_LEN]
+    return m.text[:SUMMARY_MAX_LEN]
+
+
+def _body(m: Memory) -> str:
+    """The text of `m` without the origin mark."""
+    if not m.origin_agent and m.text.startswith(_MARK):
+        return m.text[len(_MARK):]
+    return m.text
+
+
+def window_words(wanted: set[str], text: str, size: int = SUMMARY_MAX_LEN) -> int:
+    """The most distinct words of `wanted` inside one stretch of `size` characters of the
+    folded `text`, from the start of its first word to the end of its last. Pure."""
+    hits = [(w.start(), w.end(), w.group()) for w in _WORD.finditer(fold(text))
+            if w.group() in wanted]
+    best, first, seen = 0, 0, Counter[str]()
+    for i, (_, end, word) in enumerate(hits):
+        seen[word] += 1
+        while first < i and end - hits[first][0] > size:  # a hit wider than `size` counts alone
+            gone = hits[first][2]
+            seen[gone] -= 1
+            if not seen[gone]:
+                del seen[gone]
+            first += 1
+        best = max(best, len(seen))
+    return best
+
+
+def score_of(m: Memory, wanted: set[str]) -> int:
+    """`max(C, J - 1)` (dec-140): C = the words of `wanted` in the head (`_head`); J = the
+    most of them in one 250-character stretch of the folded text without the mark. A text
+    of up to 250 characters has J = C, so it keeps the order it always had."""
+    head = len(wanted & words(_head(m)))
+    body = _body(m)
+    if len(body) <= SUMMARY_MAX_LEN:
+        return head
+    return max(head, window_words(wanted, body) - 1)
+
+
 def rank(memories: list[Memory], query: str, limit: int) -> list[Memory]:
-    """The memories that share a word of 3+ characters with `query`: more distinct query
-    words first, then newer, then id. Pure."""
+    """The memories that share a word of 3+ characters with `query` anywhere in the text,
+    by `score_of` (dec-140), then newer, then id. Pure."""
     wanted = words(query)
     scored = []
     for m in memories:
-        shared = len(wanted & words(m.text))
-        if shared:
-            scored.append((shared, m))
+        if wanted & words(m.text):
+            scored.append((score_of(m, wanted), m))
     scored.sort(key=lambda pair: (-pair[0], -pair[1].created_at.timestamp(), pair[1].id))
     return [m for _, m in scored[:limit]]
 

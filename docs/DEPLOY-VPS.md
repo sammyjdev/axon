@@ -51,7 +51,7 @@ role, credential or package removed, no hold changed, and Postgres is not touche
 Both run as `axon-migrate`, in one transaction, and refuse a database other than the DSN's
 (exit 3) before connecting.
 
-- 0015 (the `fold_digest` column of `decisions` and its index, dec-140):
+- 0015 (the `fold_digest` column of `decisions` and its index, dec-141):
   `sudo -u axon-migrate /opt/axon/bin/axonctl db way-back 0015 --database axon`.
   Every other column and row is kept; `axon_remember` then reads all memories of the
   project again, as before 0015.
